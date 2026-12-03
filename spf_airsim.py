@@ -65,7 +65,7 @@ class SPFAirSimPlatform(AirSimPlatform[SPFObservation, SPFAction]):
             k = self.max_step_dist / dist
             dx, dy, dz, dist = dx * k, dy * k, dz * k, self.max_step_dist
 
-        self._collision_stamp = self.mark_collision_baseline()        # 记下当前碰撞基准，只关心"这一步里"的新碰撞
+        self.mark_collision_baseline()        # 记下当前碰撞基准，只关心"这一步里"的新碰撞
 
         # 2) 先转向。ENU 逆时针为正 -> NED 顺时针为正，所以符号取反
         (_, _, _), yaw_ned = self.get_pose_ned()
