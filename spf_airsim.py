@@ -54,7 +54,7 @@ class SPFAirSimPlatform(AirSimPlatform[SPFObservation, SPFAction]):
         Returns:
             ExecResult
         """
-        self._check_connect()
+        self.check_connect()
 
         dx, dy, dz, dyaw = action.dx, action.dy, action.dz, action.dyaw
         speed = self.default_speed
