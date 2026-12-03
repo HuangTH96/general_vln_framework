@@ -49,7 +49,6 @@ class SPFPolicy:
         self.adaptive_mode = self.cfg.get('adaptive_mode', True)
         self.d_min = self.cfg.get('d_min', 2.0)
         self.camera_intrinsics = CameraIntrinsics()
-        self.airsim_platform = SPFAirSimPlatform(cfg_path=cfg_path)
         self._log_decision = self.cfg.get('log_decision', True)
 
         if self._log_decision:
