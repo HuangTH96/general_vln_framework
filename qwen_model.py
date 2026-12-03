@@ -1,12 +1,14 @@
 from typing import List
 import os
 import base64
-from dotenv import load_dotenv
+import json
 
 import numpy as np
 import re
 import cv2
 from openai import OpenAI
+from dotenv import load_dotenv
+
 
 from utils import load_config
 
@@ -48,36 +50,33 @@ class VLMModel:
             max_retries=self.config.get("max_retries", 1)
         )
 
-    def _clean_response_text(self, response_text: str) -> str:
-        """ 去掉 markdown 围栏和前后多余文字, 截取第一个完整的 JSON 对象。"""
-        text = response_text.strip()
-        fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    @staticmethod
+    def _clean_response_text(text: str) -> str:
+        """ 去掉 markdown 围栏和前后多余文字，截取第一个有效的JSON（对象，或由对象组成的列表）。
+
+        对 围栏不闭合 / 回复里带思考文字 / 字符串里含括号 / 前面有 "[1]" 之类的干扰，都能处理。
+        找不到有效 JSON 时原样返回（交给 json.loads 报错，再有 generate_json 重试）。
+        """
+
+        text = text.strip()
+        fence = re.search(r"```(?;json)?\s*(.*?)```", text, re.S)
+
         if fence:
             text = fence.group(1).strip()
 
-        start = text.find("{")
-        if start == -1:
-            return text
+        decoder = json.JSONDecoder()
+        for m in re.finditer(r"[\[{]", text):
+            try:
+                obj, end = decoder.raw_decode(text, m.start())
+            except json.JSONDecoderError:
+                continue
 
-        depth, in_str, esc = 0, False, False
-        for i in range(start, len(text)):
-            ch = text[i]
-            if in_str:
-                if esc:
-                    esc = False
-                elif ch == "\\":
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-            elif ch == '"':
-                in_str = True
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    return text[start:i + 1]
-        return text[start:]
+            is_obj = isinstance(obj, dict)
+            is_obj_list = isinstance(obj, list) and obj and all(isinstance(o, dict) for o in obj)
+
+            if is_obj or is_obj_list:
+                return text[m.start():end]
+        return text
     
     def generate_response(self, prompt: str, image_rgb: np.ndarray) -> str:
         """
