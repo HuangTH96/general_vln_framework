@@ -1,34 +1,10 @@
-from dataclasses import dataclass
 import time
 import math
-from typing import Optional
 
 import airsim
-import numpy as np
 
-from airsim_platform import AirSimPlatform, CameraIntrinsics, ExecResult, wrap_pi, convert_enu_ned
-
-
-
-@dataclass
-class SPFObservation:
-    """ SPF 一步预测需要的所有观测信息 """
-    rgb: np.ndarray                 # (H, W, 3) uint8,RGB 顺序
-    timestamp: float
-    intrinsics: CameraIntrinsics    
-    position: np.ndarray            # (3,) ENU,米    
-    yaw: float                      # ENU 偏航,弧度
-    vel: np.ndarray                 # (3,) ENU,米/秒
-    collided: bool
-
-@dataclass
-class SPFAction:
-    """ SPF 的动作: 机体系 FLU 下的相对位移 + 偏航增量 """
-    dx: float                   # 机体系 前 为正，米
-    dy: float                   # 机体系 左 为正，米
-    dz: float                   # 机体系 上 为正，米
-    dyaw: float = 0.0           # 偏航增量，弧度，逆时针（左转）为正
-    speed: Optional[float]
+from airsim_platform import AirSimPlatform, ExecResult, wrap_pi, convert_enu_ned
+from spf_policy import SPFObservation, SPFAction
 
 # @dataclass
 # class SPFExecResult(ExecResult):
@@ -81,7 +57,7 @@ class SPFAirSimPlatform(AirSimPlatform[SPFObservation, SPFAction]):
         self._check_connect()
 
         dx, dy, dz, dyaw = action.dx, action.dy, action.dz, action.dyaw
-        speed = action.speed or self.default_speed
+        speed = self.default_speed
 
         # 1) 安全限幅：位移太长就等比缩短
         dist = math.sqrt(dx * dx + dy * dy + dz * dz)
