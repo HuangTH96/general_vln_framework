@@ -10,7 +10,7 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 
-from utils import load_config
+from spf_airsim.utils import load_config
 
 
 class VLMModel:

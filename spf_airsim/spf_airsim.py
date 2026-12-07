@@ -4,7 +4,7 @@ import math
 import airsim
 
 from airsim_platform import AirSimPlatform, ExecResult, wrap_pi, convert_enu_ned
-from spf_policy import SPFObservation, SPFAction
+from spf_airsim.spf_policy import SPFObservation, SPFAction
 
 # @dataclass
 # class SPFExecResult(ExecResult):

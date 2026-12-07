@@ -9,10 +9,10 @@ import numpy as np
 import cv2
 
 from airsim_platform import CameraIntrinsics
-from spf_airsim import SPFAirSimPlatform
-from spf_airsim import SPFAction, SPFObservation
-from utils import load_config
-from qwen_model import VLMModel
+from spf_airsim.spf_airsim import SPFAirSimPlatform
+from spf_airsim.spf_airsim import SPFAction, SPFObservation
+from spf_airsim.utils import load_config
+from spf_airsim.qwen_model import VLMModel
 
 @dataclass
 class SPFObservation:

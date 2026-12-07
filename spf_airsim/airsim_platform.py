@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 from typing import Generic, TypeVar, Optional
 
-from utils import load_config
+from spf_airsim.utils import load_config
 
 import numpy as np
 
