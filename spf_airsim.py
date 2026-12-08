@@ -3,7 +3,7 @@ import math
 
 import airsim
 
-from airsim_platform import AirSimPlatform, ExecResult, wrap_pi, convert_enu_ned
+from airsim_platform import AirSimPlatform, ExecResult, wrap_pi, convert_flu_frd
 from spf_policy import SPFObservation, SPFAction
 
 # @dataclass
@@ -65,11 +65,13 @@ class SPFAirSimPlatform(AirSimPlatform[SPFObservation, SPFAction]):
             k = self.max_step_dist / dist
             dx, dy, dz, dist = dx * k, dy * k, dz * k, self.max_step_dist
 
-        self.mark_collision_baseline()        # 记下当前碰撞基准，只关心"这一步里"的新碰撞
+        # self.mark_collision()        # 记下当前碰撞基准，只关心"这一步里"的新碰撞
 
-        # 2) 先转向。ENU 逆时针为正 -> NED 顺时针为正，所以符号取反
+        # 2) 先转向。
         (_, _, _), yaw_ned = self.get_pose_ned()
-        new_yaw_ned = wrap_pi(yaw_ned) - dyaw    # dyaw 是ENU坐标系中的，yaw_ned 是NED坐标系中的
+        # dyaw 是ENU坐标系中的，yaw_ned 是NED坐标系中的.
+        # 而 ENU 逆时针为正， NED 顺时针为正，所以符号取反
+        new_yaw_ned = wrap_pi(yaw_ned - dyaw)    
 
         self.client.rotateToYawAsync(
             math.degrees(new_yaw_ned), vehicle_name=self.vehicle_name  # AirSim 这里要"度"
@@ -79,7 +81,7 @@ class SPFAirSimPlatform(AirSimPlatform[SPFObservation, SPFAction]):
         if dist > 1e-3:
             (n, e, d), _ = self.get_pose_ned()  # 转完后重新读位置，避免原地转向带来的漂移
             # FLU -> FRD：右 = -左，下 = -上
-            fwd, right, down, _ = convert_enu_ned(dx, dy, dz)
+            fwd, right, down, _ = convert_flu_frd(dx, dy, dz)
             
             # 机体系FLU位移 -> NED 世界系位移（只用 yaw 旋转，忽略俯仰/横滚）
             tn = n + fwd * math.cos(new_yaw_ned) - right * math.sin(new_yaw_ned)
@@ -97,9 +99,10 @@ class SPFAirSimPlatform(AirSimPlatform[SPFObservation, SPFAction]):
         # 4) 到位后悬停，等下一次观测
         self.client.hoverAsync(vehicle_name=self.vehicle_name).join()
 
-        collided = self.has_collided()
+        collided = self.check_collision()
+
         return ExecResult(
             success=not collided,
             collided=collided,
-            message="collision" if collided else "no collision",
+            message=f"collision happened at {self._collision_stamp}!" if collided else "no collision",
         )
