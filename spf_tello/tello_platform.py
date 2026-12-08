@@ -111,7 +111,7 @@ class TelloPlatform():
         # 提供实时画面
         self.frame_provider = RealtimeFrameProvider(self.tello)
 
-        # 控制序列
+        # 控制序列和控制线程
         self.action_queue = queue.Queue()
         self.running = True
         self.action_history = deque(maxlen=5)
@@ -262,12 +262,12 @@ class TelloPlatform():
                 curr_time = time.time()
 
                 if self.tello.is_flying:
-                    self.tello.send_keepalive
+                    self.tello.send_keepalive()
 
                 if curr_time - last_status_time > status_interval:
-                    bat, temp, height, flight_time = self._check_drone_status()
+                    pose, bat, temp, height, flight_time = self._check_drone_status()
                     last_status_time = curr_time
-                    print(f"当前电量：{bat}\n 当前温度：{temp}\n 当前飞行高度：{height}\n 飞行时长：{flight_time}\n")
+                    print(f"当前姿态： {pose}\n 当前电量：{bat}\n 当前温度：{temp}\n 当前飞行高度：{height}\n 飞行时长：{flight_time}\n")
 
             except Exception as e:
                 print(f"保活线程失败：{e}")
@@ -277,26 +277,23 @@ class TelloPlatform():
     def _check_drone_status(self):
         """Check and print comprehensive drone status (obstacle_mode only)"""
         try:
+            pose = self.tello.query_attitude()
             bat = self.tello.get_battery()
             temp = self.tello.get_temperature()
             height = self.tello.get_height()
             flight_time = self.tello.get_flight_time()
 
-            # print(
-            #     f"[TELLO STATUS] Battery: {bat}%, Temp: {temp}°C, Height: {height}cm, Flight time: {flight_time}s"
-            # )
-
             if bat < 20:
                 print(f"[TELLO WARNING] Battery level critical! Only {bat}\n")
 
-            return bat, temp, height, flight_time
+            return pose, bat, temp, height, flight_time
         except Exception as e:
             print(f"[TELLO ERROR] Status check failed: {e}")
             return None
 
-    def to_action_queue(self, action_tuple):
+    def to_action_queue(self, action):
         """ 将动作压入 动作队列，等待执行 """
-        self.action_queue.put(action_tuple)
+        self.action_queue.put(action)
 
     def capture_frame(self):
         """ Capture the absolute latest frame from Tello camera """
