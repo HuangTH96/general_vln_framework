@@ -102,13 +102,10 @@ class AirSimPlatform(ABC, Generic[ObsT, ActT]):
         self._intrinsics: Optional[CameraIntrinsics] = None        # 内参只算一次，缓存
         self._collision_stamp = 0                               # 记录"已知的最近一次碰撞时间戳"，用来识别"新碰撞"
 
+        # TODO: 创建实例时，自动 connect
     @abstractmethod
     def get_observation(self) -> ObsT: 
         """ 组装算法所需的观测 """
-
-    @abstractmethod
-    def execute(self, action: ActT) -> ExecResult:
-        """ 执行算法输出的高维语义动作， 阻塞到完成 """
 
     @abstractmethod
     def execute(self, action: ActT) -> ExecResult:
@@ -122,7 +119,10 @@ class AirSimPlatform(ABC, Generic[ObsT, ActT]):
         self.client.enableApiControl(True, vehicle_name=self.vehicle_name)
         self.client.armDisarm(True, vehicle_name=self.vehicle_name)
 
-        self._intrinsics = None
+        # 从airsim中估算相机内参
+        # self._intrinsics = None
+        self._estimated_intrinsics()
+
         self._collision_stamp = self.client.simGetCollisionInfo(
             vehicle_name=self.vehicle_name
         ).time_stamp
@@ -137,7 +137,9 @@ class AirSimPlatform(ABC, Generic[ObsT, ActT]):
         self.client.reset()
         time.sleep(0.5)  # 给仿真器一点时间稳定
 
-        self.connect()
+        # self.client.reset() 后，强制要求
+        self.client.enableApiControl(True, vehicle_name=self.vehicle_name)
+        self.client.armDisarm(True, vehicle_name=self.vehicle_name)
 
     def close(self) -> None:
         """ 释放控制权。"""
@@ -155,20 +157,23 @@ class AirSimPlatform(ABC, Generic[ObsT, ActT]):
         
         .join() 表示阻塞到动作完成。
         """
-        self._check_connect()
+        self.check_connect()
 
+        # 直接起飞到3米
         self.client.takeoffAsync(vehicle_name=self.vehicle_name).join()
+        
+        # 然后再移动到目标高度
         # AirSim 的 NED 里"向上 h 米"对应 z = -h
         self.client.moveToZAsync(
             -self.takeoff_altitude, 1.0, vehicle_name=self.vehicle_name
         ).join()
 
     def land(self) -> None:
-        self._check_connect()
+        self.check_connect()
         self.client.landAsync(vehicle_name=self.vehicle_name).join()
 
     def hover(self) -> None:
-        self._check_connect()
+        self.check_connect()
         self.client.hoverAsync(vehicle_name=self.vehicle_name).join()
 
     # ----------------- utils -----------------
@@ -199,7 +204,7 @@ class AirSimPlatform(ABC, Generic[ObsT, ActT]):
         # AirSim 返回的是 BGR 顺序，转成 RGB
         return img[:, :, ::-1].copy()
 
-    def get_intrinsics(self, width: int, height: int) -> CameraIntrinsics:
+    def _estimated_intrinsics(self, width: int, height: int):
             """ 估算相机的内参
             
             Returns：
@@ -215,7 +220,6 @@ class AirSimPlatform(ABC, Generic[ObsT, ActT]):
                 self._intrinsics = CameraIntrinsics(
                     width=width, height=height, fx=fx, fy=fx, cx=width / 2.0, cy=height / 2.0
                 )
-            return self._intrinsics
 
     def get_pose_enu(self):
         """ 读取飞机姿态，并转换到世界坐标系中
@@ -243,19 +247,34 @@ class AirSimPlatform(ABC, Generic[ObsT, ActT]):
         _, _, yaw_ned = airsim.to_eularian_angles(kin.orientation)
         return (p.x_val, p.y_val, p.z_val), yaw_ned
 
-    def mark_collision_baseline(self) -> None:
-        """记下当前碰撞时间戳,之后只关心"新的"碰撞。"""
-        self._collision_stamp = self.client.simGetCollisionInfo(
-            vehicle_name=self.vehicle_name
-        ).time_stamp
+    # def mark_collision(self) -> None:
+    #     """记下当前碰撞时间戳,之后只关心"新的"碰撞。"""
+    #     self._collision_stamp = self.client.simGetCollisionInfo(
+    #         vehicle_name=self.vehicle_name
+    #     ).time_stamp
 
-    def has_collided(self) -> bool:
-        """ 判断是否有新的碰撞
+    # def has_collided(self) -> bool:
+    #     """ 判断是否有新的碰撞
         
-        AirSim 的 has_collided 在碰撞后会一直为 True，所以需要用时间戳判断自上次记录之后有没有新的碰撞。
+    #     AirSim 的 has_collided 在碰撞后会一直为 True，所以需要用时间戳判断自上次记录之后有没有新的碰撞。
+    #     """
+    #     info = self.client.simGetCollisionInfo(vehicle_name=self.vehicle_name)
+    #     return bool(info.has_collided and info.time_stamp != self._collision_stamp)
+
+    # TODO： 将mark_collision 和 has_collied 合并
+    def check_collision(self):
+        """ 判断碰撞
+        
         """
         info = self.client.simGetCollisionInfo(vehicle_name=self.vehicle_name)
-        return bool(info.has_collided and info.time_stamp != self._collision_stamp)
+
+        if not info.has_collided:
+            return False
+        elif info.has_collided:
+            self._collision_stamp = info.time_stamp
+            return True
+        else:
+            raise ValueError("No valid collision info!\n")
 
     def check_connect(self) -> None:
         if self.client is None:
