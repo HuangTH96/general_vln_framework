@@ -3,7 +3,7 @@ from collections import deque
 import threading
 import time
 import os
-from typing import Tuple
+from typing import NamedTuple, Tuple
 
 import numpy as np
 import cv2
@@ -102,6 +102,24 @@ class RealtimeFrameProvider:
         if self.update_thread.is_alive():
             self.update_thread.join(timeout=1.0)
 
+class VelCmd(NamedTuple):
+    """ 速度指令
+
+    用于开环定时速度控制 `move_by_vel`
+
+    fileds:
+        lr_vel      左右运动速度【-100~100】
+        fb_vel      前后运动速度【-100~100】
+        ud_vel      上下运动速度【-100~100】
+        yaw_vel     偏航速度
+        duration_ms 运动时间【ms】
+    """
+    lr_vel: float
+    fb_vel: float
+    ud_vel: float
+    yaw_vel: float
+    duration_ms: int
+
 class TelloPlatform():
     def __init__(self, operational_mode = 'adaptive_mode'):
         self.tello = Tello()
@@ -112,9 +130,9 @@ class TelloPlatform():
         self.frame_provider = RealtimeFrameProvider(self.tello)
 
         # 控制序列和控制线程
-        self.action_queue = queue.Queue()
+        self.command_queue: "queue.Queue[VelCmd]" = queue.Queue()  
         self.running = True
-        self.action_history = deque(maxlen=5)
+        self.command_history = deque(maxlen=5)
 
         self.default_speed = 100
 
@@ -131,123 +149,7 @@ class TelloPlatform():
         self.keepalive_thread.daemon = True
         self.keepalive_thread.start()
 
-        # Map abstract actions to Tello RC control parameters (left_right, forward_backward, up_down, yaw)
-        # Format: (left_right_vel, forward_backward_vel, up_down_vel, yaw_vel)
-        self.action_map = {
-            "increase_throttle": (0, 0, self.default_speed, 0),  # Up
-            "decrease_throttle": (0, 0, -self.default_speed, 0),  # Down
-            "yaw_left": (0, 0, 0, -self.default_speed),  # Turn left
-            "yaw_right": (0, 0, 0, self.default_speed),  # Turn right
-            "roll_left": (-self.default_speed, 0, 0, 0),  # Left
-            "roll_right": (self.default_speed, 0, 0, 0),  # Right
-            "pitch_forward": (0, self.default_speed, 0, 0),  # Forward
-            "pitch_back": (0, -self.default_speed, 0, 0),  # Backward
-            "land": (
-                0,
-                0,
-                0,
-                0,
-            ),  # Land (placeholder - actual land command handled separately)
-            "takeoff": (
-                0,
-                0,
-                0,
-                0,
-            ),  # Takeoff (placeholder - actual takeoff handled separately)
-        }
-
-        self.operational_mode = operational_mode
-    # 
-    def takeoff(self):
-        self.tello.takeoff()
-
-    def land(self):
-        self.tello.land()
-
-    def _tello_control_loop(self):
-        """ 依次执行动作队列中的动作 """
-        last_action = None
-
-        while self.running:
-            try:
-                action = None
-                try:
-                    action = self.action_queue.get(timeout=0.1)
-                except queue.Empty:
-                    # 如果没有待执行动作了，就停止
-                    self.tello.send_rc_control(0,0,0,0)
-                    if last_action is not None:
-                        last_action = None
-                        print("没有需要执行的动作了，停止飞行！")
-                    continue
-
-                self._execute_tello_action(action)
-                last_action = action
-
-            except Exception as e:
-                print(f"Tello control error: {e}")
-
-                try:
-                    self.tello.send_rc_control(0,0,0,0)
-                except:
-                    pass                    
-
-    def _execute_tello_action(self, action_tuple: Tuple[str, int]):
-        """ 执行一个飞行动作 """
-        action, duration_ms = action_tuple
-
-        # Handle special commands that aren't RC controls
-        if action == "land":
-            try:
-                print("Landing drone")
-                self.land()
-                return
-            except Exception as e:
-                print(f"Landing failed: {e}")
-                return
-
-        if action == "takeoff":
-            try:
-                print("Taking off")
-                self.takeoff()
-                return
-            except Exception as e:
-                print(f"Takeoff failed: {e}")
-                return
-
-        # Handle regular RC commands
-        if action in self.action_map:
-            lr, fb, ud, yaw = self.action_map[action]
-            try:
-                print(f"执行动作： {action}，持续 {duration_ms} ms")
-
-                # Record start time
-                start_time = time.time()
-
-                # Send RC command to Tello
-                self.tello.send_rc_control(lr, fb, ud, yaw)
-
-                # Hold for duration
-                time.sleep(duration_ms / 1000.0)
-
-                # Record time before stopping
-                before_stop_time = time.time()
-
-                # Stop movement after duration
-                self.tello.send_rc_control(0, 0, 0, 0)
-
-                # Calculate and Print actual durations
-                actual_duration_ms = (before_stop_time - start_time) * 1000
-                print(f"完成！\n 实际飞行时间: {actual_duration_ms:.0f}ms 期望飞行时间：{duration_ms:+.1f}ms")
-
-                # Small pause between actions
-                time.sleep(0.1)
-
-            except Exception as e:
-                print(f"Tello action failed: {e}")
-                # Safety: try to stop the drone
-                self.tello.send_rc_control(0, 0, 0, 0)
-
+# --------------- 保活线程 --------------- #
     def _keepalive_loop(self):
         """ 防止Tello自动降落
         
@@ -290,30 +192,30 @@ class TelloPlatform():
         except Exception as e:
             print(f"[TELLO ERROR] Status check failed: {e}")
             return None
+            
+# --------------- 基础动作 --------------- #
+    def takeoff(self):
+        self.tello.takeoff()
 
-    def to_action_queue(self, action):
-        """ 将动作压入 动作队列，等待执行 """
-        self.action_queue.put(action)
+    def land(self):
+        self.tello.land()
 
-    def capture_frame(self):
-        """ Capture the absolute latest frame from Tello camera """
-        try:
-            # Use the frame provider to get the latest frame
-            return self.frame_provider.get_frame()
-        except Exception as e:
-            print(f"Error capturing Tello frame: {e}")
-            # Return a blank image with error message as fallback
-            blank = np.zeros((720, 960, 3), dtype=np.uint8)
-            cv2.putText(
-                blank,
-                "Tello camera error",
-                (50, 50),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                1,
-                (255, 0, 0),
-                2,
-            )
-            return blank
+    def move_by_vel(self, command: VelCmd):
+        """ 开环定时速度控制
+        
+        以指定的速度，运动`duration_ms`
+        """
+
+        self.tello.send_rc_control(
+            left_right_velocity=command.lr_vel,
+            forward_backward_velocity=command.fb_vel,
+            up_down_velocity=command.ud_vel,
+            yaw_velocity=command.yaw_vel
+        )
+
+        time.sleep(command.duration_ms/1000)
+
+        self.tello.send_rc_control(0,0,0,0)
 
     def stop(self):
         """Stop the drone and cleanup"""
@@ -329,7 +231,7 @@ class TelloPlatform():
 
         # Land if still flying
         try:
-            self.tello.land()
+            self.land()
         except:
             pass
 
@@ -354,22 +256,89 @@ class TelloPlatform():
 
         print(f"TelloController ({self.operational_mode}) stopped and cleaned up")
 
+# --------------- 指令执行 --------------- #
+    def _tello_control_loop(self):
+        """ 依次执行指令队列中的动作 """
+        last_command = None
+
+        while self.running:
+            try:
+                command = None
+                try:
+                    command = self.command_queue.get(timeout=0.1)
+                except queue.Empty:
+                    # 如果没有待执行动作了，就停止
+                    self.tello.send_rc_control(0,0,0,0)
+                    if last_command is not None:
+                        last_command = None
+                        print("没有需要执行的动作了，停止飞行！")
+                    continue
+
+                self._execute_tello_command(command)
+                last_command = command
+
+            except Exception as e:
+                print(f"Tello control error: {e}")
+
+                try:
+                    self.tello.send_rc_control(0,0,0,0)
+                except:
+                    pass                    
+
+    def _execute_tello_command(self, command: VelCmd):
+        """ 执行一个飞行动作 """
+
+        try:
+            self.move_by_vel(command)
+        except Exception as e:
+            raise ValueError("执行飞行动作: {command} 失败！\n")
+
+    def to_cmd_queue(self, command):
+        """ 将动作压入 动作队列，等待执行 """
+        self.command_queue.put(command)
+
     def wait_for_queue_empty(self, timeout=30, debug=False):
-        """Wait until action queue is empty or timeout occurs"""
+        """Wait until command queue is empty or timeout occurs"""
         start_time = time.time()
         if debug:
-            print(f"Queue size before waiting: {self.action_queue.qsize()}")
+            print(f"Queue size before waiting: {self.command_queue.qsize()}")
 
-        while not self.action_queue.empty():
+        while not self.command_queue.empty():
             if debug:
-                print(f"Queue not empty, remaining items: {self.action_queue.qsize()}")
+                print(f"Queue not empty, remaining items: {self.command_queue.qsize()}")
 
             remaining = timeout - (time.time() - start_time)
             if remaining <= 0:
-                print("Warning: Timed out waiting for action queue to empty")
+                print("Warning: Timed out waiting for command queue to empty")
                 return False
             time.sleep(0.1)  # Short sleep to prevent CPU spinning
 
         if debug:
             print(f"Queue emptied after {time.time() - start_time:.2f} seconds")
         return True
+
+    def capture_frame(self):
+        """ Capture the absolute latest frame from Tello camera """
+        try:
+            # Use the frame provider to get the latest frame
+            return self.frame_provider.get_frame()
+        except Exception as e:
+            print(f"Error capturing Tello frame: {e}")
+            # Return a blank image with error message as fallback
+            blank = np.zeros((720, 960, 3), dtype=np.uint8)
+            cv2.putText(
+                blank,
+                "Tello camera error",
+                (50, 50),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (255, 0, 0),
+                2,
+            )
+            return blank
+
+
+
+
+
+
