@@ -1,0 +1,3 @@
+model_name: "qwen3.8-flash"
+operational_mode: "adaptive_mode"
+command_loop_delay: 2

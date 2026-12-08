@@ -9,7 +9,6 @@ import cv2
 from openai import OpenAI
 from dotenv import load_dotenv
 
-
 from spf_airsim.utils import load_config
 
 
@@ -22,13 +21,13 @@ class VLMModel:
         config      配置文件
         qwen_client qwen3.8_flash 代理
     """
-    def __init__(self, cfg_path: str):
+    def __init__(self, cfg_path: str="config_policy.yaml"):
         self.config = load_config(cfg_path)
-        self.model_name = self.config.get('model_name', 'qwen3.8_flash')
-        if self.model_name == "qwen3.8_flash":
+        self.model_name = self.config.get('model_name', 'qwen3.8-flash')
+        if self.model_name == "qwen3.8-flash":
             self._init_qwen_client()
-        else:
-            raise ValueError(f'Only support qwen3.8_flash VLM, but get: {self.config['model_name']}')
+        # else:
+            # raise ValueError(f'Only support qwen3.8-flash VLM, but get: {self.config['model_name']}')
 
     def _init_qwen_client(self):
         """ Initialize OpenAI client with configurable base URL
@@ -50,33 +49,45 @@ class VLMModel:
             max_retries=self.config.get("max_retries", 1)
         )
 
+    # @staticmethod
+    # def _clean_response_text(text: str) -> str:
+    #     """ 去掉 markdown 围栏和前后多余文字，截取第一个有效的JSON（对象，或由对象组成的列表）。
+
+    #     对 围栏不闭合 / 回复里带思考文字 / 字符串里含括号 / 前面有 "[1]" 之类的干扰，都能处理。
+    #     找不到有效 JSON 时原样返回（交给 json.loads 报错，再有 generate_json 重试）。
+    #     """
+
+    #     text = text.strip()
+    #     fence = re.search(r"```(?;json)?\s*(.*?)```", text, re.S)
+
+    #     if fence:
+    #         text = fence.group(1).strip()
+
+    #     decoder = json.JSONDecoder()
+    #     for m in re.finditer(r"[\[{]", text):
+    #         try:
+    #             obj, end = decoder.raw_decode(text, m.start())
+    #         except json.JSONDecoderError:
+    #             continue
+
+    #         is_obj = isinstance(obj, dict)
+    #         is_obj_list = isinstance(obj, list) and obj and all(isinstance(o, dict) for o in obj)
+
+    #         if is_obj or is_obj_list:
+    #             return text[m.start():end]
+    #     return text
     @staticmethod
-    def _clean_response_text(text: str) -> str:
-        """ 去掉 markdown 围栏和前后多余文字，截取第一个有效的JSON（对象，或由对象组成的列表）。
-
-        对 围栏不闭合 / 回复里带思考文字 / 字符串里含括号 / 前面有 "[1]" 之类的干扰，都能处理。
-        找不到有效 JSON 时原样返回（交给 json.loads 报错，再有 generate_json 重试）。
-        """
-
-        text = text.strip()
-        fence = re.search(r"```(?;json)?\s*(.*?)```", text, re.S)
-
-        if fence:
-            text = fence.group(1).strip()
-
-        decoder = json.JSONDecoder()
-        for m in re.finditer(r"[\[{]", text):
-            try:
-                obj, end = decoder.raw_decode(text, m.start())
-            except json.JSONDecoderError:
-                continue
-
-            is_obj = isinstance(obj, dict)
-            is_obj_list = isinstance(obj, list) and obj and all(isinstance(o, dict) for o in obj)
-
-            if is_obj or is_obj_list:
-                return text[m.start():end]
-        return text
+    def _clean_response_text(response_text: str) -> str:
+        """Clean response text from markdown formatting"""
+        if "```json" in response_text:
+            json_start = response_text.find("```json") + 7
+            json_end = response_text.find("```", json_start)
+            response_text = response_text[json_start:json_end].strip()
+        elif "```" in response_text:
+            json_start = response_text.find("```") + 3
+            json_end = response_text.find("```", json_start)
+            response_text = response_text[json_start:json_end].strip()
+        return response_text
     
     def generate_response(self, prompt: str, image_rgb: np.ndarray) -> str:
         """
@@ -113,7 +124,7 @@ class VLMModel:
             }
         ]
 
-        response = self.deepseek_client.chat.completions.create(
+        response = self.qwen_client.chat.completions.create(
             model=self.model_name,
             messages=messages,
             temperature=0.4,

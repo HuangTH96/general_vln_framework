@@ -1,78 +1,67 @@
-from spf.base.base_policy import BasePolicy
-# from spf.spf_observation import SPFObservation
-from spf.spf_action import SPFAction
-from spf.utils import load_config
-from spf.cloud_vlm_client import CloudVLMClient
 
+import math
+from dataclasses import dataclass
+from typing import Optional
 import json
+import time
+
 import numpy as np
-from typing import Tuple
+import cv2
 
-class SPFPolicy(BasePolicy):
+from airsim_platform import CameraIntrinsics
+from spf_airsim.spf_airsim import SPFAirSimPlatform
+from spf_airsim.spf_airsim import SPFAction, SPFObservation
+from spf_airsim.utils import load_config
+from spf.qwen_model import VLMModel
+
+@dataclass
+class SPFObservation:
+    """ SPF 一步预测需要的所有观测信息 """
+    rgb: np.ndarray                 # (H, W, 3) uint8,RGB 顺序
+    timestamp: float
+    intrinsics: CameraIntrinsics    
+    position: np.ndarray            # (3,) ENU,米    
+    yaw: float                      # ENU 偏航,弧度
+    vel: np.ndarray                 # (3,) ENU,米/秒
+    collided: bool
+
+@dataclass
+class SPFAction:
+    """ SPF 的动作: 机体系 FLU 下的相对位移 + 偏航增量 """
+    u: float                    # 目标像素在图像中的水平位置
+    v: float                    # 目标像素在图像中的垂直位置
+    dx: float                   # 机体系 前 为正，米
+    dy: float                   # 机体系 左 为正，米
+    dz: float                   # 机体系 上 为正，米
+    dyaw: float = 0.0           # 偏航增量，弧度，逆时针（左转）为正
+    action_description = ""     # 动作说明
+
+# ----------------------------------------------------------------------
+# 策略
+# ----------------------------------------------------------------------
+class SPFPolicy:
     def __init__(
-            self,
-            cfg_path='config_airsim.yaml'
+        self,
+        cfg_path: str
     ):
-        super().__init__()
-        cfg = load_config(cfg_path)
-        self.adaptive_mode = cfg.get('adaptive_mode', False)
+        self.vlm = VLMModel(cfg_path=cfg_path)
+        self.cfg = load_config(cfg_path=cfg_path)
+        self.adaptive_mode = self.cfg.get('adaptive_mode', True)
+        self.d_min = self.cfg.get('d_min', 2.0)
+        self.camera_intrinsics = CameraIntrinsics()
+        self._log_decision = self.cfg.get('log_decision', True)
 
-        self.cloud_vlm = CloudVLMClient(cfg.get('model_name'), cfg.get('enable_vlm_think'))
+        if self._log_decision:
+            self._log_save_dir = self.cfg.get('log_save_dir')
 
-        self.img_height = cfg.get('img_height', 720)
-        self.img_width = cfg.get('img_width', 960)
-        self.fov_horizontal = cfg.get('fov_horizontal', 90)
-
-    def reason(self, instruction: str, obs: np.ndarray) -> SPFAction:
-        """ 推理核心
-
-        构造提示词 -> vlm.generate -> 清洗并解析JSON -> 深度换算 -> 反投影成SPFAction
-
-        Args:
-            instruction:    自然语言指令
-            obs:            SPFObservation 包含图像和视野范围
-
-        Returns:
-            SPFAction       
-        """
-
-        prompt = self._build_prompt(instruction)
-        response: str = self.cloud_vlm.generate_response(prompt, obs)
-
-        res=self.cloud_vlm.clean_response_text(response)
-        print(f"Qwen Response is: {res}\n")
-
-        # 提取VLM预测的目标像素信息
-        points_data = json.loads(res)
-        if not points_data:
-            raise ValueError("No points returned from VLM")
-        point_info = points_data[0]
-        y, x = point_info["point"]
-        vlm_depth = point_info.get("depth", 4)
-
-        x_3d, z_3d, depth_adaptive = self.convert_to_3d(x, y, vlm_depth)
-
-        action = SPFAction(
-            dx = x_3d,
-            dy = z_3d,
-            dz = depth_adaptive,
-            action_type="move",      # TODO: 不应该只有 move_by_velocity 和 turn_yaw 么
-            screen_x=int((x/1000)*self.img_width),
-            screen_y=int((y/1000)*self.img_height),
-            adaptive_depth=depth_adaptive,
-            vlm_depth=vlm_depth
-        )
-
-        print(f"\nIdentified single action: {point_info['label']}")
-        print(f"VLM预测的2D目标: ({x}, {y}) 和 深度:{vlm_depth}\n")
-
+        # adaptive params
         if self.adaptive_mode:
-            print(f"采用深度自适应模式,自适应深度为: {depth_adaptive:.2f}")
-        print(f"3D Vector: ({x_3d:.2f}, {depth_adaptive:.2f}, {z_3d:.2f})")
+            self.s: float = 10.0             # 全局缩放系数
+            self.L: float = 10.0             # 距离标签上限
+            self.d_min: float = 0.1          # 最小步长, 米
+            self.p: float = 1.8              # 曲线非线性程度
 
-        return action
-    
-    def _build_prompt(self, instruction: str) -> str:
+    def build_prompt(self, instruction: str):
         prompt = f""" 
         You are a drone navigation expert analyzing a drone camera view.
 
@@ -88,7 +77,7 @@ class SPFPolicy(BasePolicy):
         - x: 0-1000 scale (500=center, >500=right, <500=left)
         - y: 0-1000 scale (lower values=higher in image/sky)
         - depth: 1-10 scale where:
-            * 1: Object is very close/large in frame
+            * 1: Object is very close/large in frame"%Y%m%d_%H%M%S"
             * 10: Object is far away/small in frame
 
         IMPORTANT:
@@ -99,65 +88,98 @@ class SPFPolicy(BasePolicy):
         """
 
         return prompt
+    
+    def _extract_target(self, response: str):
+        """ 从VLM的回复中提取目标像素，预测的深度以及动作说明 """    
+        response_txt = self.vlm._clean_response_text(response)
+        print(f"得到VLM回复： {response_txt}\n")
 
+        points_data = json.loads(response_txt)
+        if not points_data:
+            raise ValueError("No points returned from VLM")
 
-    def convert_to_3d(self, x: int, y: int, vlm_depth: int) -> Tuple[float, float, float]:
-        """ 将VLM预测的目标信息转换到3D空间中
+        point_info = points_data[0]
 
-        VLM输出的目标是在图像坐标系中的.
+        y, x = point_info['point']
+        u = int((x/1000.0) * self.image_width)
+        v = int((y/1000.0) * self.image_height)
 
-        图像坐标系: 水平向右为X轴正方向,竖直向上为Y轴正方向;
-        世界坐标系: 水平向右为X轴正方向,竖直向下为Z轴正方向,向前为Y轴正方向
+        d_vlm = point_info.get('depth', 4)
+        label = point_info.get('label', 'No Reason')
+        return u,v,d_vlm,label
+    
+    def _adapte_depth(self, d_vlm: float) -> float:
+        """d_VLM -> 实际前向步长 d_adj (米)。"""
+        
+        return max(self.d_min, self.s * (max(d_vlm, 0.0) / self.L) ** self.p)
 
+    def _project_to_bodymove(self, u: float, v: float, depth: float, label: str) -> SPFAction:
+        """ 根据单孔相机模型，将算法的输出（像素 + 距离）转换到机体系 FLU 中的位移。
+        
+        假设相机朝前、无俯仰/横滚(settings.json 里 Pitch=0)。
+        
+        相机系: 按照Prompt中的规定
+        FLU: 前=z, 左=-x, 上=-y
+            
         Args:
-            x           在图像坐标系中,VLM预测的相对位移[左/右]
-            y           在图像坐标系中,VLM预测的相对位移[上/下]
-            vlm_depth   在图像坐标系中,VLM预测的相对位移[前/后]
-
-        Returns:
-            x_3d        在世界坐标系中,调整后的左右相对位移
-            z_3d        在世界坐标系中,调整后的上下相对位移
-            depth       在世界坐标系中,调整后的前后相对位移
+            u, v 目标像素在图像坐标系中的坐标
+            depth: vlm预测的目标深度信息，或者是自适应过的目标深度信息
+            K: AirSim 的 settings.json 文件中规定的相机参数
         """
-        try:
-            depth = self._calculate_adaptive_depth(vlm_depth)
-
-            # 将目标在图像坐标系中归一
-            center_x = self.image_width / 2
-            center_y = self.image_height / 2
-            x_offset = x - center_x
-            y_offset = center_y - y     # 图像坐标系中的Y坐标轴对应世界坐标系中的Z坐标轴,因为世界坐标系中向下为正,所以这里更换一下符号
-
-            w_half = depth * np.tan(np.radians(self.fov_horizontal / 2))    # 视野半径
-
-            x_3d = (x_offset / (self.image_width / 2)) * w_half
-            z_3d = (y_offset / self.img_height / 2) * w_half
-            return (x_3d, z_3d, depth)
+        x_right = (u - self.camera_intrinsics.cx) / self.camera_intrinsics.fx * depth
+        y_down = (v - self.camera_intrinsics.cy) / self.camera_intrinsics.fy * depth
         
-        except Exception as e:
-            print(f"Error in convert_to_3d: {e}\n")
-            return (0.0, 1.0, 0.0)
+        yaw = math.degrees(math.atan2(x_right, y_down))
+        if abs(yaw) < 10:
+            Warning(f"计算得到的偏航角度非常小：{yaw}")
 
-    def _calculate_adaptive_depth(self, vlm_depth):
-        """ 调整VLM预测的深度
+        return SPFAction(
+            u=u,
+            v=v,
+            dx=depth,
+            dy=-x_right,
+            dz=-y_down,
+            dyaw=yaw,
+            action_description=label
+        )
 
-        如果预测深度小于2m，则不运动；(2, 5] 之间乘0.2； 大于5时，除以5
-        
-        """
-        if vlm_depth <= 2:
-            adaptive_depth = 0
-            print(
-                f"AirSim: VLM depth {vlm_depth}/10 → Adaptive depth {adaptive_depth} (No movement - too close)"
-            )
-        elif vlm_depth <= 5:
-            adaptive_depth = (vlm_depth / 10.0) * 2
-            print(
-                f"AirSim: VLM depth {vlm_depth}/10 → Adaptive depth {adaptive_depth:.2f} (Careful movement)"
-            )
+    def _log_decision(self, image, action: SPFAction):
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        viz_image = image.copy()
+
+        cv2.circle(
+            viz_image,
+            int(action.u),
+            int(action.v),
+            10,
+            (0,255,0),
+            -1)
+
+        cv2.putText(
+            viz_image,
+            f"目标机体运动量：{action.dx:.1f}, {action.dy:.1f}, {action.dz:.1f}",
+            (int(action.u) + 15, int(action.v)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2,
+        )
+
+        save_path = f"{self._log_save_dir}/decision_{timestamp}.jpg"
+        cv2.imwrite(save_path, viz_image)
+
+    def reason(self, obs: SPFObservation, instruction: str) -> SPFAction:
+        response: str = self.vlm.generate_response(obs.rgb, instruction)
+
+        action: SPFAction = self._extract_target(response)
+
+        if self.log_decision:
+            self._log_decision(obs.rgb, action)
+
+        if self.adaptive_mode:
+            depth = self._adapte_depth(action.d_vlm)
         else:
-            adaptive_depth = 1.0 + (vlm_depth - 5) / 5.0
-            print(
-                f"AirSim: VLM depth {vlm_depth}/10 → Adaptive depth {adaptive_depth:.2f} (Normal movement)"
-            )
+            depth = action.d_vlm
 
-        return adaptive_depth
+        return self._project_to_bodymove(action.u,action.v,depth,action.label)
+        

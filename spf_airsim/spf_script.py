@@ -5,8 +5,8 @@ import os
 import cv2
 
 from spf_airsim.spf_airsim import SPFAction, SPFObservation, SPFAirSimPlatform
-from spf_airsim.spf_policy import SPFPolicy
-from spf_airsim.qwen_model import VLMModel
+from spf.spf_policy import SPFPolicy
+from spf.qwen_model import VLMModel
 from spf_airsim.utils import load_config
 
 

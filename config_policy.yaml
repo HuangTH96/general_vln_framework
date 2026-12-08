@@ -1,0 +1,5 @@
+model_name: "qwen3.8-flash"
+max_tokens: 8192
+enable_thinking: False
+timeout: 30.0
+max_retires: 3
