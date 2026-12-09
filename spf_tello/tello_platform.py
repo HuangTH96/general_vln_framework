@@ -2,9 +2,7 @@ import queue
 from collections import deque
 import threading
 import time
-import os
 from typing import NamedTuple
-from datetime import datetime
 
 import numpy as np
 import cv2
@@ -122,7 +120,7 @@ class VelCmd(NamedTuple):
     duration_ms: int
 
 class TelloPlatform():
-    def __init__(self, operational_mode = 'adaptive_mode'):
+    def __init__(self, operational_mode = 'adaptive_mode', max_attempts=15, delay=1.0):
         self.tello = Tello()
         self.tello.connect()
         self.tello.streamon()
@@ -130,24 +128,41 @@ class TelloPlatform():
         # 提供实时画面
         self.frame_provider = RealtimeFrameProvider(self.tello)
 
+        # 等待相机稳定
+        if not self._wait_for_camera_ready(max_attempts=max_attempts,delay=delay):
+            raise RuntimeError("Camera not ready!\n")
+
         # 控制序列和控制线程
         self.command_queue: "queue.Queue[VelCmd]" = queue.Queue()  
-        self.running = True
         self.command_history = deque(maxlen=5)
-
         self.default_speed = 100
 
-        self.execute_thread = threading.Thread(target=self._tello_execute_loop)
-        self.execute_thread.daemon = True
-        self.execute_thread.start()
+        self.running = False                
+        self.execute_thread = None
 
         # 保活线程
         self.keepalive_active = True
-        self.last_command_time = time.time()
-        self.keepalive_interval = 5
-        # self.intensive_keepalive = False
-        self.keepalive_thread = threading.Thread(target=self._keepalive_loop)
-        self.keepalive_thread.daemon = True
+        self.keepalive_thread = None
+        self.keepalive_interval = 5         # 每隔5s发送一次保活指令
+
+    def start(self):
+        """ 统一的启动入口 """
+
+        # 防止重复启动
+        if self.running:
+            return
+
+        self.running = True
+        self.keepalive_active = True
+
+        self.execute_thread = threading.Thread(
+            target=self._commands_execute_loop, daemon=True
+        )
+        self.keepalive_thread = threading.Thread(
+            target=self._keepalive_loop, daemon=True
+        )
+
+        self.execute_thread.start()
         self.keepalive_thread.start()
 
 # --------------- 保活线程 --------------- #
@@ -237,41 +252,6 @@ class TelloPlatform():
                 2,
             )
             return blank
-        
-    def stop(self):
-        """Stop the drone and cleanup"""
-        # Stop keepalive thread 
-        self.keepalive_active = False
-        self.running = False
-
-        # Stop the drone movement
-        try:
-            self.tello.send_rc_control(0, 0, 0, 0)
-        except:
-            pass
-
-        # Land if still flying
-        try:
-            self.land()
-        except:
-            pass
-
-        # Stop video stream
-        try:
-            self.tello.streamoff()
-        except:
-            pass
-
-        # Stop frame provider
-        if hasattr(self, "frame_provider"):
-            self.frame_provider.stop()
-
-        # Stop threads
-        if self.execute_thread.is_alive():
-            self.execute_thread.join(timeout=1.0)
-
-        if self.keepalive_thread.is_alive():
-            self.keepalive_thread.join(timeout=1.0)
 
     def _wait_for_camera_ready(self, max_attempts=15, delay=1.0):
         """ Wait until Tello can provide valid frames
@@ -320,13 +300,13 @@ class TelloPlatform():
         return False
 
 
-    def streaming(self, window_name='TelloCamera'):
+    def show_stream(self, window_name='TelloCamera'):
         """ 实时显示机载画面 
         
         直接调用该函数，可以启动机载画面；调用 stop 时自动杀死画面
         """
-        if not self._wait_for_camera_ready(max_attempts=15, delay=1.0):
-            raise RuntimeError("Camera not ready!")
+        # if not self._wait_for_camera_ready(max_attempts=15, delay=1.0):
+        #     raise RuntimeError("Camera not ready!")
 
         try:
             while self.running:
@@ -335,7 +315,41 @@ class TelloPlatform():
 
         finally:
             cv2.destroyWindow(window_name)
+    
+    def stop(self):
+        """Stop the drone and cleanup"""
+        # Stop keepalive thread 
+        self.keepalive_active = False
+        self.running = False
 
+        # Stop the drone movement
+        try:
+            self.tello.send_rc_control(0, 0, 0, 0)
+        except:
+            pass
+
+        # Land if still flying
+        try:
+            self.land()
+        except:
+            pass
+
+        # Stop video stream
+        try:
+            self.tello.streamoff()
+        except:
+            pass
+
+        # Stop frame provider
+        if hasattr(self, "frame_provider"):
+            self.frame_provider.stop()
+
+        # Stop threads
+        if self.execute_thread.is_alive():
+            self.execute_thread.join(timeout=1.0)
+
+        if self.keepalive_thread.is_alive():
+            self.keepalive_thread.join(timeout=1.0)
 # --------------- 指令执行 --------------- #
     def _commands_execute_loop(self):
         """ 依次执行指令队列中的动作 """
