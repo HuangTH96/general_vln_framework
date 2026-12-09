@@ -299,25 +299,25 @@ class TelloPlatform():
         """ 将动作压入 动作队列，等待执行 """
         self.command_queue.put(command)
 
-    def wait_for_queue_empty(self, timeout=30, debug=False):
-        """Wait until command queue is empty or timeout occurs"""
-        start_time = time.time()
-        if debug:
-            print(f"Queue size before waiting: {self.command_queue.qsize()}")
+    # def wait_for_queue_empty(self, timeout=30, debug=False):
+    #     """Wait until command queue is empty or timeout occurs"""
+    #     start_time = time.time()
+    #     if debug:
+    #         print(f"Queue size before waiting: {self.command_queue.qsize()}")
 
-        while not self.command_queue.empty():
-            if debug:
-                print(f"Queue not empty, remaining items: {self.command_queue.qsize()}")
+    #     while not self.command_queue.empty():
+    #         if debug:
+    #             print(f"Queue not empty, remaining items: {self.command_queue.qsize()}")
 
-            remaining = timeout - (time.time() - start_time)
-            if remaining <= 0:
-                print("Warning: Timed out waiting for command queue to empty")
-                return False
-            time.sleep(0.1)  # Short sleep to prevent CPU spinning
+    #         remaining = timeout - (time.time() - start_time)
+    #         if remaining <= 0:
+    #             print("Warning: Timed out waiting for command queue to empty")
+    #             return False
+    #         time.sleep(0.1)  # Short sleep to prevent CPU spinning
 
-        if debug:
-            print(f"Queue emptied after {time.time() - start_time:.2f} seconds")
-        return True
+    #     if debug:
+    #         print(f"Queue emptied after {time.time() - start_time:.2f} seconds")
+    #     return True
 
     def capture_frame(self):
         """ Capture the absolute latest frame from Tello camera """
