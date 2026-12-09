@@ -3,6 +3,7 @@ from collections import deque
 import threading
 import time
 from typing import NamedTuple
+from dataclasses import dataclass
 
 import numpy as np
 import cv2
@@ -26,8 +27,57 @@ class VelCmd(NamedTuple):
     yaw_vel: float
     duration_ms: int
 
+@dataclass
+class ManualCtrl(NamedTuple):
+    """ 手动控制配置：摇杆是速度指令，松杆自动刹停悬停（类似 PX4 Position Mode）
+
+    sensitivity 取值 1~10，对应 tello.send_rc_control() 中的速度 10~100
+    
+    包含功能:
+    1. 常规运动: roll, pitch, yaw, throttle
+    2. take_off, land
+    3. hover: 终止当前指令,进入悬停(tello.send_rc_control(0,0,0,0))
+    4. kill: 紧急杀停
+    """
+    up_down_sensitivity: int = 5
+    left_right_sensitivity: int = 5
+    forward_back_sensitivity: int = 5
+    yaw_sensitivity: int = 5
+
+    up: tuple = ('up',)
+    down: tuple = ('down',)
+    left: tuple = ('a',)
+    right: tuple = ('d',)
+    forward: tuple = ('w',)
+    backward: tuple = ('s',)
+    yaw_left: tuple = ('q',)
+    yaw_right: tuple = ('e',)
+
+    takeoff: tuple = ('takeoff',)
+    land: tuple = ('land',)
+    hover: tuple = ('hover',)       
+    kill: tuple = ('kill',)         
+
+    def speed(self, sensitivity: int) -> int:
+        """ 将灵敏度转换成 api 需要的速度 
+        
+        1~10 -> 10~100 
+        
+        Returns:
+            tello.send_rc_control() 中的速度
+        """
+        return max(1, min(10, sensitivity)) * 10
+
+    def adjust_sensitivity(self, name: str, delta: int):
+        """ 调节灵敏度
+        
+        例：ctrl.adjust('yaw_sensitivity', -1) 将 yaw_sensitivity 下调1 
+        """
+        
+        setattr(self, name, max(1, min(10, getattr(self, name) + delta)))
+
 class TelloPlatform():
-    def __init__(self, operational_mode = 'adaptive_mode', max_attempts=15, delay=1.0):
+    def __init__(self, mode = 'manual_mode', max_attempts=15, delay=1.0):
         self.tello = Tello()
         self.tello.connect()
         self.tello.streamon()
@@ -54,6 +104,11 @@ class TelloPlatform():
         self.keepalive_active = True
         self.keepalive_thread = None
         self.keepalive_interval = 5         # 每隔5s发送一次保活指令
+
+        # 控制模式
+        if mode == 'manual_mode':
+            print("Start in Manual Mode\n")
+            self.manual_ctrl = ManualCtrl()
 
     def start(self):
         """ 统一的启动入口 
