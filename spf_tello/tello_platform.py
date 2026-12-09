@@ -183,7 +183,7 @@ class TelloPlatform():
                     self.tello.send_keepalive()
 
                 if curr_time - last_status_time > status_interval:
-                    pose, bat, temp, height, flight_time = self._check_drone_status()
+                    pose, bat, temp, height, flight_time = self.check_drone_status()
                     last_status_time = curr_time
                     print(f"当前姿态： {pose}\n 当前电量：{bat}\n 当前温度：{temp}\n 当前飞行高度：{height}\n 飞行时长：{flight_time}\n")
 
@@ -192,10 +192,14 @@ class TelloPlatform():
 
             time.sleep(self.keepalive_interval)
 
-    def _check_drone_status(self):
+    def check_drone_status(self):
         """Check and print comprehensive drone status (obstacle_mode only)"""
         try:
-            pose = self.tello.query_attitude()
+            pose = NamedTuple(
+                'roll', self.tello.get_roll(),
+                'pitch', self.tello.get_pitch(),
+                'yaw', self.tello.get_yaw()
+            )
             bat = self.tello.get_battery()
             temp = self.tello.get_temperature()
             height = self.tello.get_height()
@@ -322,34 +326,23 @@ class TelloPlatform():
         self.keepalive_active = False
         self.running = False
 
-        # Stop the drone movement
-        try:
-            self.tello.send_rc_control(0, 0, 0, 0)
-        except:
-            pass
+        if self.execute_thread:
+            self.execute_thread.join()      # 等当前动作做完
 
-        # Land if still flying
-        try:
-            self.land()
-        except:
-            pass
+        if self.keepalive_thread:
+            self.keepalive_thread.join(timeout=1.0)
 
-        # Stop video stream
-        try:
-            self.tello.streamoff()
-        except:
-            pass
+        if self.tello.is_flying:
+            try:
+                self.land()
+            except Exception as e:
+                print(f"降落失败: {e}\n")
 
         # Stop frame provider
-        if hasattr(self, "frame_provider"):
-            self.frame_provider.stop()
+        self.frame_provider.stop()
 
-        # Stop threads
-        if self.execute_thread.is_alive():
-            self.execute_thread.join(timeout=1.0)
 
-        if self.keepalive_thread.is_alive():
-            self.keepalive_thread.join(timeout=1.0)
+        self.tello.end()    # 内部会 streamoff        
 # --------------- 指令执行 --------------- #
     def _commands_execute_loop(self):
         """ 依次执行指令队列中的动作 """
@@ -382,14 +375,6 @@ class TelloPlatform():
                     self.tello.send_rc_control(0,0,0,0)
                 except:
                     pass                    
-
-    # def _execute_command(self, command: VelCmd):
-    #     """ 执行一个飞行动作 """
-
-    #     try:
-    #         self.move_by_vel(command)
-    #     except Exception as e:
-    #         raise ValueError("执行飞行动作: {command} 失败！\n")
 
     def to_cmd_queue(self, command):
         """ 将动作压入 动作队列，等待执行 """
