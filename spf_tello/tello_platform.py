@@ -8,99 +8,6 @@ import numpy as np
 import cv2
 from djitellopy import Tello
 
-class RealtimeFrameProvider:
-    """
-    Dedicated provider that continuously updates and provides the latest frame from Tello.
-    Ensures that any frame access is getting the absolute most recent camera view.
-    """
-
-    def __init__(self, tello):
-        self.tello = tello
-        self.latest_frame = None
-        self.frame_lock = threading.Lock()
-        self.running = True
-        self.frame_count = 0
-        self.initialization_delay = (
-            5.0  # Seconds to wait before starting frame grabbing
-        )
-
-        print(
-            f"Initializing frame provider (waiting {self.initialization_delay}s for camera)..."
-        )
-        time.sleep(self.initialization_delay)  # Allow camera time to stabilize
-
-        # Start background thread for frame updates
-        self.update_thread = threading.Thread(target=self._update_frame_loop)
-        self.update_thread.daemon = True
-        self.update_thread.start()
-
-    def _update_frame_loop(self):
-        """ 每 0.05s 更新一张图片 """
-        retry_count = 0
-        max_retries = 5
-        retry_delay = 0.5
-
-        while self.running:
-            try:
-                # Get frame read object (avoiding frequent recreation)
-                frame_read = self.tello.get_frame_read()
-                if frame_read and frame_read.frame is not None:
-                    frame = (
-                        frame_read.frame.copy()
-                    )  # Make a copy to avoid reference issues
-
-                    if frame is not None and frame.size > 0:
-                        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                        with self.frame_lock:
-                            self.latest_frame = frame
-                            self.frame_count += 1
-                            retry_count = 0  # Reset retry count on success
-
-                # Use a slower update rate to reduce resource contention
-                # TODO: frame_sample_interval=0.05 写入config文件
-                time.sleep(0.05)  # 20fps is plenty for our needs
-
-            except Exception as e:
-                retry_count += 1
-                if retry_count <= max_retries:
-                    print(
-                        f"Frame update error (retry {retry_count}/{max_retries}): {e}"
-                    )
-                    time.sleep(retry_delay)
-                else:
-                    print(f"Frame update failed after {max_retries} retries: {e}")
-                    # Don't spam logs with errors, wait longer between retries after max is reached
-                    time.sleep(1.0)
-
-    def get_frame(self):
-        """Get the absolute latest frame"""
-        with self.frame_lock:
-            if self.latest_frame is None:
-                # Return blank frame as fallback
-                blank = np.zeros((720, 960, 3), dtype=np.uint8)
-                cv2.putText(
-                    blank,
-                    "No frame available",
-                    (50, 50),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    1,
-                    (255, 0, 0),
-                    2,
-                )
-                return blank
-            return self.latest_frame.copy()
-
-    def get_frame_count(self):
-        """Get the number of frames processed since startup"""
-        with self.frame_lock:
-            return self.frame_count
-
-    def stop(self):
-        """Stop the frame provider"""
-        self.running = False
-        if self.update_thread.is_alive():
-            self.update_thread.join(timeout=1.0)
-
 class VelCmd(NamedTuple):
     """ 速度指令
 
@@ -125,8 +32,11 @@ class TelloPlatform():
         self.tello.connect()
         self.tello.streamon()
 
+        self.lock = threading.Lock()    # Tello的指令回复没有编号,所以对于需要等待确认消息的指令来说,无论是针对哪条指令的回复,都会认为是对自己的回复,也就是串包. 这里对每条需要等待回复的调用,都加统一把锁,防止串包
+
         # 提供实时画面
-        self.frame_provider = RealtimeFrameProvider(self.tello)
+        # self.frame_provider = RealtimeFrameProvider(self.tello)
+        self.frame_reader = self.tello.get_frame_read()
 
         # 等待相机稳定
         if not self._wait_for_camera_ready(max_attempts=max_attempts,delay=delay):
@@ -146,7 +56,10 @@ class TelloPlatform():
         self.keepalive_interval = 5         # 每隔5s发送一次保活指令
 
     def start(self):
-        """ 统一的启动入口 """
+        """ 统一的启动入口 
+        
+        只管理保活线程和执行线程,实时画面提供的线程单独管理
+        """
 
         # 防止重复启动
         if self.running:
@@ -180,7 +93,8 @@ class TelloPlatform():
                 curr_time = time.time()
 
                 if self.tello.is_flying:
-                    self.tello.send_keepalive()
+                    with self.lock:
+                        self.tello.send_keepalive()
 
                 if curr_time - last_status_time > status_interval:
                     pose, bat, temp, height, flight_time = self.check_drone_status()
@@ -195,11 +109,11 @@ class TelloPlatform():
     def check_drone_status(self):
         """Check and print comprehensive drone status (obstacle_mode only)"""
         try:
-            pose = NamedTuple(
+            pose = {
                 'roll', self.tello.get_roll(),
                 'pitch', self.tello.get_pitch(),
                 'yaw', self.tello.get_yaw()
-            )
+            }
             bat = self.tello.get_battery()
             temp = self.tello.get_temperature()
             height = self.tello.get_height()
@@ -215,10 +129,14 @@ class TelloPlatform():
             
 # --------------- 基础动作 --------------- #
     def takeoff(self):
-        self.tello.takeoff()
+
+        with self.lock:
+            self.tello.takeoff()
 
     def land(self):
-        self.tello.land()
+
+        with self.lock:
+            self.tello.land()
 
     def move_by_vel(self, command: VelCmd):
         """ 开环定时速度控制
@@ -241,7 +159,13 @@ class TelloPlatform():
         """ Capture the absolute latest frame from Tello camera """
         try:
             # Use the frame provider to get the latest frame
-            return self.frame_provider.get_frame()
+            frame = self.frame_reader.frame
+            
+            if frame is None:
+                print(f"Error capturing Tello frame: frame is None!\n")
+                return None
+            return frame.copy()
+        
         except Exception as e:
             print(f"Error capturing Tello frame: {e}")
             # Return a blank image with error message as fallback
@@ -317,6 +241,9 @@ class TelloPlatform():
                 frame = self.capture_frame()
                 cv2.imshow(window_name, cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
 
+                if cv2.waitKey(1) & 0xFF == ord('q'):
+                    break
+
         finally:
             cv2.destroyWindow(window_name)
     
@@ -327,7 +254,7 @@ class TelloPlatform():
         self.running = False
 
         if self.execute_thread:
-            self.execute_thread.join()      # 等当前动作做完
+            self.execute_thread.join(timeout=1.0)      # 等当前动作做完
 
         if self.keepalive_thread:
             self.keepalive_thread.join(timeout=1.0)
@@ -337,10 +264,6 @@ class TelloPlatform():
                 self.land()
             except Exception as e:
                 print(f"降落失败: {e}\n")
-
-        # Stop frame provider
-        self.frame_provider.stop()
-
 
         self.tello.end()    # 内部会 streamoff        
 # --------------- 指令执行 --------------- #
@@ -364,7 +287,7 @@ class TelloPlatform():
                 try:
                     self.move_by_vel(command=command)
                 except Exception as e:
-                    raise ValueError("执行飞行动作： {command} 失败！\n")
+                    raise ValueError(f"执行飞行动作： {e} 失败！\n")
                 
                 last_command = command
 
@@ -379,26 +302,6 @@ class TelloPlatform():
     def to_cmd_queue(self, command):
         """ 将动作压入 动作队列，等待执行 """
         self.command_queue.put(command)
-
-    # def wait_for_queue_empty(self, timeout=30, debug=False):
-    #     """Wait until command queue is empty or timeout occurs"""
-    #     start_time = time.time()
-    #     if debug:
-    #         print(f"Queue size before waiting: {self.command_queue.qsize()}")
-
-    #     while not self.command_queue.empty():
-    #         if debug:
-    #             print(f"Queue not empty, remaining items: {self.command_queue.qsize()}")
-
-    #         remaining = timeout - (time.time() - start_time)
-    #         if remaining <= 0:
-    #             print("Warning: Timed out waiting for command queue to empty")
-    #             return False
-    #         time.sleep(0.1)  # Short sleep to prevent CPU spinning
-
-    #     if debug:
-    #         print(f"Queue emptied after {time.time() - start_time:.2f} seconds")
-    #     return True
 
 
 
