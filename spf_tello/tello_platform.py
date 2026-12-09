@@ -136,9 +136,9 @@ class TelloPlatform():
 
         self.default_speed = 100
 
-        self.control_thread = threading.Thread(target=self._tello_control_loop)
-        self.control_thread.daemon = True
-        self.control_thread.start()
+        self.execute_thread = threading.Thread(target=self._tello_execute_loop)
+        self.execute_thread.daemon = True
+        self.execute_thread.start()
 
         # 保活线程
         self.keepalive_active = True
@@ -217,6 +217,8 @@ class TelloPlatform():
 
         self.tello.send_rc_control(0,0,0,0)
 
+    # TODO: 闭环控制
+    
     def stop(self):
         """Stop the drone and cleanup"""
         # Stop keepalive thread 
@@ -246,18 +248,14 @@ class TelloPlatform():
             self.frame_provider.stop()
 
         # Stop threads
-        if self.control_thread.is_alive():
-            self.control_thread.join(timeout=1.0)
+        if self.execute_thread.is_alive():
+            self.execute_thread.join(timeout=1.0)
 
         if self.keepalive_thread.is_alive():
             self.keepalive_thread.join(timeout=1.0)
 
-        # TODO: 动作队列执行线程
-
-        print(f"TelloController ({self.operational_mode}) stopped and cleaned up")
-
 # --------------- 指令执行 --------------- #
-    def _tello_control_loop(self):
+    def _commands_execute_loop(self):
         """ 依次执行指令队列中的动作 """
         last_command = None
 
@@ -274,24 +272,28 @@ class TelloPlatform():
                         print("没有需要执行的动作了，停止飞行！")
                     continue
 
-                self._execute_tello_command(command)
+                try:
+                    self.move_by_vel(command=command)
+                except Exception as e:
+                    raise ValueError("执行飞行动作： {command} 失败！\n")
+                
                 last_command = command
 
             except Exception as e:
-                print(f"Tello control error: {e}")
+                print(f"Tello execute error: {e}")
 
                 try:
                     self.tello.send_rc_control(0,0,0,0)
                 except:
                     pass                    
 
-    def _execute_tello_command(self, command: VelCmd):
-        """ 执行一个飞行动作 """
+    # def _execute_command(self, command: VelCmd):
+    #     """ 执行一个飞行动作 """
 
-        try:
-            self.move_by_vel(command)
-        except Exception as e:
-            raise ValueError("执行飞行动作: {command} 失败！\n")
+    #     try:
+    #         self.move_by_vel(command)
+    #     except Exception as e:
+    #         raise ValueError("执行飞行动作: {command} 失败！\n")
 
     def to_cmd_queue(self, command):
         """ 将动作压入 动作队列，等待执行 """
