@@ -3,7 +3,8 @@ from collections import deque
 import threading
 import time
 from typing import NamedTuple
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import Enum
 
 import numpy as np
 import cv2
@@ -27,54 +28,102 @@ class VelCmd(NamedTuple):
     yaw_vel: float
     duration_ms: int
 
-@dataclass
-class ManualCtrl(NamedTuple):
-    """ 手动控制配置：摇杆是速度指令，松杆自动刹停悬停（类似 PX4 Position Mode）
-
-    sensitivity 取值 1~10，对应 tello.send_rc_control() 中的速度 10~100
+@dataclass(frozen=True)
+class StickStatus:
+    """ 记录摇杆状态
     
-    包含功能:
-    1. 常规运动: roll, pitch, yaw, throttle
-    2. take_off, land
-    3. hover: 终止当前指令,进入悬停(tello.send_rc_control(0,0,0,0))
-    4. kill: 紧急杀停
+    记录摇杆发出的连续数据
+
+    Attibutes:
+        - roll pitch yaw throttle, 归一化的摇杆状态 [-1.0, 1.0]，虚拟摇杆直接给连续值
     """
-    up_down_sensitivity: int = 5
-    left_right_sensitivity: int = 5
-    forward_back_sensitivity: int = 5
-    yaw_sensitivity: int = 5
 
-    up: tuple = ('up',)
-    down: tuple = ('down',)
-    left: tuple = ('a',)
-    right: tuple = ('d',)
-    forward: tuple = ('w',)
-    backward: tuple = ('s',)
-    yaw_left: tuple = ('q',)
-    yaw_right: tuple = ('e',)
+    roll: float = 0.0       # 左右
+    pitch: float = 0.0      # 前后
+    yaw: float = 0.0
+    throttle: float = 0.0   # 上下
 
-    takeoff: tuple = ('takeoff',)
-    land: tuple = ('land',)
-    hover: tuple = ('hover',)       
-    kill: tuple = ('kill',)         
+class StickEvent(str, Enum):
+    """ 记录摇杆状态
 
-    def speed(self, sensitivity: int) -> int:
-        """ 将灵敏度转换成 api 需要的速度 
+    记录事件级状态    
+    """
+    TAKEOFF = 'takeoff'
+    LAND = 'land'
+    HOVER = 'hover'
+    KILL = 'kill'
+
+@dataclass
+class ManualCtrl:
+    """ 手动控制配置
+    
+    摇杆是速度指令，松杆自动刹停悬停（类似 PX4 Position Mode）
+    
+
+    Attibutes:
+        - *_sens 灵敏度, 取值范围为1~10. 取1时,该方向最大绝对速度只有10, 最小绝对速度为0; 取10时,最大绝对速度为100, 最小绝对速度为0
+        - _lock 用于保证roll, pitch, yaw, throttle 数据同步
+    """
+    stick: StickStatus = field(default_factory=StickStatus)
+
+    roll_sens: int = 5          # 1~10，对应最大速度 10~100
+    pitch_sens: int = 5
+    yaw_sens: int = 5
+    throttle_sens: int = 5
+
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _events: queue.Queue = field(default_factory=queue.Queue, repr=False)
+
+    def set_stick(self, stick: StickStatus):
+        """ 传入遥控指令
         
-        1~10 -> 10~100 
+        整体替换，保证四个轴同一时刻一致 
+        """
+        with self._lock:
+            self.stick = stick
+
+    def get_rc(self) -> tuple:
+        """ 将遥控指令转变成tello的速度指令
         
         Returns:
-            tello.send_rc_control() 中的速度
+            返回 (lr, fb, ud, yaw)，范围 [-100, 100] 
         """
-        return max(1, min(10, sensitivity)) * 10
+
+        with self._lock:
+            s = self.stick
+
+        def convert(v, sens):
+            v = max(-1.0, min(1.0, v))      # 保证 stick 的数值在 [-1,1]
+            sens = max(1, min(10, sens))    # 保证 sens 的数值在 [1, 10]
+            return int(v * sens * 10)
+
+        return (convert(s.roll, self.roll_sens),
+                convert(s.pitch, self.pitch_sens),
+                convert(s.throttle, self.throttle_sens),
+                convert(s.yaw, self.yaw_sens))
 
     def adjust_sensitivity(self, name: str, delta: int):
-        """ 调节灵敏度
+        """ 调整灵敏度
         
-        例：ctrl.adjust('yaw_sensitivity', -1) 将 yaw_sensitivity 下调1 
+        例：ctrl.adjust_sensitivity('yaw_sens', -1) 将yaw方向的灵敏度降低1 
         """
+        if name not in ('roll_sens', 'pitch_sens', 'yaw_sens', 'throttle_sens'):
+            raise ValueError(f"未知灵敏度: {name}")
         
         setattr(self, name, max(1, min(10, getattr(self, name) + delta)))
+
+    def send_event(self, event:StickEvent):
+        # TODO: 为什么又调用了依次StickEvent?
+        self._event.put(StickEvent(event))
+
+    def pop_event(self) -> set:
+        events = set()
+        while True:
+            try:
+                events.add(self._events.get_nowait())
+            except queue.Empty:
+                return events
+
 
 class TelloPlatform():
     def __init__(self, mode = 'manual_mode', max_attempts=15, delay=1.0):
@@ -109,6 +158,7 @@ class TelloPlatform():
         if mode == 'manual_mode':
             print("Start in Manual Mode\n")
             self.manual_ctrl = ManualCtrl()
+            self.manual_events
 
     def start(self):
         """ 统一的启动入口 
