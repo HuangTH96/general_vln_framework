@@ -3,7 +3,8 @@ from collections import deque
 import threading
 import time
 import os
-from typing import NamedTuple, Tuple
+from typing import NamedTuple
+from datetime import datetime
 
 import numpy as np
 import cv2
@@ -217,8 +218,26 @@ class TelloPlatform():
 
         self.tello.send_rc_control(0,0,0,0)
 
-    # TODO: 闭环控制
-    
+    def capture_frame(self):
+        """ Capture the absolute latest frame from Tello camera """
+        try:
+            # Use the frame provider to get the latest frame
+            return self.frame_provider.get_frame()
+        except Exception as e:
+            print(f"Error capturing Tello frame: {e}")
+            # Return a blank image with error message as fallback
+            blank = np.zeros((720, 960, 3), dtype=np.uint8)
+            cv2.putText(
+                blank,
+                "Tello camera error",
+                (50, 50),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (255, 0, 0),
+                2,
+            )
+            return blank
+        
     def stop(self):
         """Stop the drone and cleanup"""
         # Stop keepalive thread 
@@ -253,6 +272,69 @@ class TelloPlatform():
 
         if self.keepalive_thread.is_alive():
             self.keepalive_thread.join(timeout=1.0)
+
+    def _wait_for_camera_ready(self, max_attempts=15, delay=1.0):
+        """ Wait until Tello can provide valid frames
+
+        Args:
+            max_attempts:   Maximum number of frame capture attempts
+            delay:          Delay between attempts in seconds
+        
+        Returns:
+            bool:           True if camera is ready, False if failed after max attempts
+
+        """
+        print("\nWaiting for camera to initialize...\n")
+
+        for attempt in range(1, max_attempts + 1):
+            print(f"Checking camera (attempt {attempt}/{max_attempts})...")
+
+            frame = self.capture_frame()
+
+            # Skip checking blank frames
+            if frame is None or np.sum(frame) == 0:
+                print(f"Received blank frame, retrying in {delay} seconds...")
+                time.sleep(delay)
+                continue
+
+            # Check if frame is valid and not the error placeholder
+            try:
+                # Convert to grayscale for text detection
+                gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+                # Check if the frame has actual content (non-zero standard deviation)
+                std_dev = np.std(gray)
+                print(f"Frame standard deviation: {std_dev:.2f}")
+
+                if std_dev > 10:  # TODO: 需要更有效的判定方式
+                    print("Camera ready!")
+                    return True
+            except Exception as e:
+                print(f"Error checking frame: {e}")
+
+            print(f"Camera not ready yet, waiting {delay} seconds...")
+            time.sleep(delay)
+
+        print(
+            "Warning: Camera initialization timed out. Video stream may not be working properly."
+        )
+        return False
+
+
+    def streaming(self, window_name='TelloCamera'):
+        """ 实时显示机载画面 
+        
+        直接调用该函数，可以启动机载画面；调用 stop 时自动杀死画面
+        """
+        if not self._wait_for_camera_ready(max_attempts=15, delay=1.0):
+            raise RuntimeError("Camera not ready!")
+
+        try:
+            while self.running:
+                frame = self.capture_frame()
+                cv2.imshow(window_name, cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+
+        finally:
+            cv2.destroyWindow(window_name)
 
 # --------------- 指令执行 --------------- #
     def _commands_execute_loop(self):
@@ -319,25 +401,7 @@ class TelloPlatform():
     #         print(f"Queue emptied after {time.time() - start_time:.2f} seconds")
     #     return True
 
-    def capture_frame(self):
-        """ Capture the absolute latest frame from Tello camera """
-        try:
-            # Use the frame provider to get the latest frame
-            return self.frame_provider.get_frame()
-        except Exception as e:
-            print(f"Error capturing Tello frame: {e}")
-            # Return a blank image with error message as fallback
-            blank = np.zeros((720, 960, 3), dtype=np.uint8)
-            cv2.putText(
-                blank,
-                "Tello camera error",
-                (50, 50),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                1,
-                (255, 0, 0),
-                2,
-            )
-            return blank
+
 
 
 
