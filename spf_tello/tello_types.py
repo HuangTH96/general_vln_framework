@@ -109,7 +109,7 @@ class ManualCtrl:
         # TODO: 为什么又调用了依次StickEvent?
         self._event.put(StickEvent(event))
 
-    def pop_event(self) -> set:
+    def pop_events(self) -> set:
         events = set()
         while True:
             try:
