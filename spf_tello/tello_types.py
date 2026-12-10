@@ -75,18 +75,10 @@ class ManualCtrl:
     hearbeat_timeout: float = 0.5       # 超过0.5s接受不到 heartbeat，就判断为断连
     _was_connected: bool = False        # 虚拟摇杆在检测连接(check_connection)时的连接状态
 
+    # ------------------------------ 断连保护 ----------------------------- #
     def heartbeat(self):
         with self._lock:
             self._last_heartbeat = time.time()
-
-    def set_stick(self, stick: StickStatus):
-        """ 传入遥控指令
-        
-        整体替换，保证四个轴同一时刻一致 
-        """
-        with self._lock:
-            self.stick = stick
-            self._last_heartbeat = time.time()      # 接收到摇杆指令也算heartbeat
 
     def check_connection(self) -> bool:
         """ 用于判断是否连接虚拟摇杆
@@ -101,7 +93,27 @@ class ManualCtrl:
                 self._was_connected = is_connected
             
             return is_connected
+    
+    def disconnected_for(self) -> float:
+        """ 已经断连多久（秒）
         
+        从timeout开始算。也就是实际断连时间为 gap + self.heartbeat_timeout
+        """
+        with self._lock:
+            gap = time.time() - self._last_heartbeat
+
+        return max(0.0, gap - self.hearbeat_timeout)
+
+    # ---------------------------- 读取摇杆信号、转变FSM需要的信号 ------------------------ #
+    def set_stick(self, stick: StickStatus):
+        """ 传入遥控指令
+        
+        整体替换，保证四个轴同一时刻一致 
+        """
+        with self._lock:
+            self.stick = stick
+            self._last_heartbeat = time.time()      # 接收到摇杆指令也算heartbeat
+
     def _convert(self, v, sens):
         v = max(-1.0, min(1.0, v))      # 保证 stick 的数值在 [-1,1]
         sens = max(1, min(10, sens))    # 保证 sens 的数值在 [1, 10]
