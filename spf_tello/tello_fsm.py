@@ -31,6 +31,7 @@ class FlightFSM:
         self._running = False                                       # 状态机运行线程的起停Flag
         self._thread = None
 
+        self.disconnected_timeout = 15                              # 与虚拟摇杆断开连接后，15s后自动降落
     # ---------- 生命周期 ----------
     def start(self):
         if self._running:
@@ -77,9 +78,13 @@ class FlightFSM:
             if self.state == FlightState.AUTO:                  # 如果已经是 OFFBOARD MODE，则保持不变
                 print('[FlightFSM WARNING] 当前已经是 OFFBOARD MODE！\n')
                 return True
+            
+            if not self.ctrl.check_connection(): return False   # 断连时不许切入OFFBOARD MODE
+
             if any(self.ctrl.get_rc()):                         # 如果还在动摇杆，则不能直接进入OFFBOARD MODE
                 print("摇杆未回中，拒绝切入自动模式")
                 return False
+
             self._clean_cmd_queue()                             # 否则，清空指令队列，进入 OFFBOARD MODE        
             self.state = FlightState.AUTO 
         else:                                                   # 2. OFFBOARD MODE -> MANUAL MODE
@@ -99,7 +104,6 @@ class FlightFSM:
                     self.drone.send_rc(0, 0, 0, 0)
                 except Exception:
                     try:
-                        # TODO: 无法执行指令，且无法悬停，应该直接杀死
                         self.drone.emergency()
                         self.state = FlightState.KILLED
                     except Exception as e2:
@@ -141,20 +145,22 @@ class FlightFSM:
             return
         
         if StickEvent.TAKEOFF in events and self.state == FlightState.GROUNDED:     # 4. 如果在地面上，要求起飞
+            if not self.ctrl.check_connection():
+                print('输入源未连接，拒绝起飞')
+                return
             self.ctrl.set_stick(StickStatus())              # 将摇杆值归零，保证状态切换后都是从 零速度 开始
             self.drone.takeoff()        # 阻塞数秒
-            # TODO: 检查 TelloPlatform 有没有 is_flying() 
-            self.state = FlightState.MANUAL if self.drone.is_flying() else self.state
+            # TODO： 检查 TelloPlatform 是否有这个方法
+            self.state = FlightState.MANUAL if self.drone.is_flying else self.state
             return
 
         if self.state == FlightState.MANUAL:                # 5. 如果是手动遥控
             if self.ctrl.check_connection():
                 self.drone.send_rc(*self.ctrl.get_rc())         # 从 ManualCtrl 中读取 rc 数值，发送给tello
-            else:
-                self.drone.send_rc(0,0,0,0)
-                if self.ctrl.disconnected_for() > 5.0:
+            else:                                           
+                self.drone.send_rc(0,0,0,0)                 # 如果发现断开连接，则保持不动
+                if self.ctrl.disconnected_for() > self.disconnected_timeout:     # 断连15秒后，直接降落
                     self.ctrl.send_event(StickEvent.LAND)
-
         elif self.state == FlightState.AUTO:                # 6. 如果是OFFBOARD
             self._step_auto()   
 
