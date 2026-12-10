@@ -39,7 +39,7 @@ class StickStatus:
     throttle: float = 0.0   # 上下
 
 class StickEvent(str, Enum):
-    """ 记录摇杆状态
+    """ 记录一次性事件
 
     记录事件级状态    
     """
@@ -68,7 +68,16 @@ class ManualCtrl:
 
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _events: queue.Queue = field(default_factory=queue.Queue, repr=False)
-    _last_update: float = field(default_factory=time.time, repr=False)
+    # _last_update: float = field(default_factory=time.time, repr=False)
+
+    # 断连保护
+    _last_heartbeat: float = field(default_factory=time.time, repr=False)
+    hearbeat_timeout: float = 0.5       # 超过0.5s接受不到 heartbeat，就判断为断连
+    _was_connected: bool = False        # 虚拟摇杆在检测连接(check_connection)时的连接状态
+
+    def heartbeat(self):
+        with self._lock:
+            self._last_heartbeat = time.time()
 
     def set_stick(self, stick: StickStatus):
         """ 传入遥控指令
@@ -77,9 +86,23 @@ class ManualCtrl:
         """
         with self._lock:
             self.stick = stick
-            self._last_update = time.time()
+            self._last_heartbeat = time.time()      # 接收到摇杆指令也算heartbeat
 
-    def _convert(v, sens):
+    def check_connection(self) -> bool:
+        """ 用于判断是否连接虚拟摇杆
+        
+        当超过0.5s检测不到heartbeat，则判断断开连接
+        """
+        with self._lock:
+            is_connected =  time.time() - self._last_heartbeat <= self.heartbeat_timeout
+            
+            if is_connected != self._was_connected:     # 如果连接状态发生变化，则发出警告，并将变化后的状态保存
+                print("[ManualCtrl] 虚拟摇杆已连接") if is_connected else print("[ManualCtrl WARNING] 虚拟摇杆已经断开连接！\n")
+                self._was_connected = is_connected
+            
+            return is_connected
+        
+    def _convert(self, v, sens):
         v = max(-1.0, min(1.0, v))      # 保证 stick 的数值在 [-1,1]
         sens = max(1, min(10, sens))    # 保证 sens 的数值在 [1, 10]
         return int(v * sens * 10)
@@ -91,18 +114,19 @@ class ManualCtrl:
             返回 (lr, fb, ud, yaw)，范围 [-100, 100] 
         """
 
+        is_connected = self.is_connected()
+        
         with self._lock:
             s = self.stick
-            stale = time.time() - self._last_update > 0.3
-
-        if stale:
+            
+        if not is_connected:        # 如果连接不成功，则保持不动
             return (0,0,0,0)
-        else:
-            return (self._convert(s.roll, self.roll_sens),
-                    self._convert(s.pitch, self.pitch_sens),
-                    self._convert(s.throttle, self.throttle_sens),
-                    self._convert(s.yaw, self.yaw_sens))
-
+        
+        return (self._convert(s.roll, self.roll_sens),
+                self._convert(s.pitch, self.pitch_sens),
+                self._convert(s.throttle, self.throttle_sens),
+                self._convert(s.yaw, self.yaw_sens))
+    
     def adjust_sensitivity(self, name: str, delta: int):
         """ 调整灵敏度
         
