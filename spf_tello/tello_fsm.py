@@ -40,10 +40,36 @@ class FlightFSM:
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
-    def stop(self):
+    def _stop_fsm(self):
         self._running = False
-        if self._thread:
-            self._thread.join(timeout=2.0)
+
+        # 从未启动，视作停止
+        if self._thread is None:
+            return True
+
+        # 终止线程
+        self._thread.join(timeout=10.0)
+        
+        # 检查是否终止成功
+        if self._thread.is_alive():
+            print("[FlightFSM WARNING] FSM 线程未能及时退出!\n")
+            return False
+        
+        # FSM关闭成功后，tello可能还在执行指令，这里强制停止飞行
+        try: 
+            self.drone.send_rc(0,0,0,0)
+        except Exception:
+            pass
+        
+        return True
+    
+    def stop(self):
+        fsm_stopped = self._stop_fsm()
+
+        if fsm_stopped:
+            self.drone.stop()
+        else:
+            print('[FlightFSM WARNING] FSM 未停止，未关闭Tello，请手动检查飞机状态！')
 
     def reset(self):
         """ 急停后显式复位 """

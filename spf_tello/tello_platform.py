@@ -1,5 +1,3 @@
-import queue
-from collections import deque
 import threading
 import time
 
@@ -7,10 +5,8 @@ import numpy as np
 import cv2
 from djitellopy import Tello
 
-from tello_types import *
-
 class TelloPlatform():
-    def __init__(self, mode = 'manual_mode', max_attempts=15, delay=1.0):
+    def __init__(self, max_attempts=15, delay=1.0):
         self.tello = Tello()
         self.tello.connect()
         self.tello.streamon()
@@ -18,90 +14,45 @@ class TelloPlatform():
         self.lock = threading.Lock()    # Tello的指令回复没有编号,所以对于需要等待确认消息的指令来说,无论是针对哪条指令的回复,都会认为是对自己的回复,也就是串包. 这里对每条需要等待回复的调用,都加统一把锁,防止串包
 
         # 提供实时画面
-        # self.frame_provider = RealtimeFrameProvider(self.tello)
         self.frame_reader = self.tello.get_frame_read()
 
         # 等待相机稳定
         if not self._wait_for_camera_ready(max_attempts=max_attempts,delay=delay):
             raise RuntimeError("Camera not ready!\n")
 
-        # 控制序列和控制线程
-        self.command_queue: "queue.Queue[VelCmd]" = queue.Queue()  
-        self.command_history = deque(maxlen=5)
-        self.default_speed = 100
-
         self.running = False                
-        self.execute_thread = None
-
-        # 保活线程
-        self.keepalive_active = True
-        self.keepalive_thread = None
-        self.keepalive_interval = 5         # 每隔5s发送一次保活指令
-
-        # 控制模式
-        if mode == 'manual_mode':
-            print("Start in Manual Mode\n")
-            self.manual_ctrl = ManualCtrl()
-            self.manual_events
+        self.status_thread = None
 
     def start(self):
-        """ 统一的启动入口 
-        
-        只管理保活线程和执行线程,实时画面提供的线程单独管理
-        """
+        """ 启动状态循环线程 """
 
         # 防止重复启动
         if self.running:
             return
 
         self.running = True
-        self.keepalive_active = True
-
-        self.execute_thread = threading.Thread(
-            target=self._commands_execute_loop, daemon=True
+        # self.keepalive_active = True
+        self.status_thread = threading.Thread(
+            target=self._status_loop, daemon=True
         )
-        self.keepalive_thread = threading.Thread(
-            target=self._keepalive_loop, daemon=True
-        )
+        self.status_thread.start()
 
-        self.execute_thread.start()
-        self.keepalive_thread.start()
-
-# --------------- 保活线程 --------------- #
-    def _keepalive_loop(self):
-        """ 防止Tello自动降落
-        
-        Tello在15s内接收不到任何控制信号就会降落
-        """
-
-        last_status_time = 0
-        status_interval = 30  # Check and print status every 30 seconds
-
-        while self.running and self.keepalive_active:
-            try:
-                curr_time = time.time()
-
-                if self.tello.is_flying:
-                    with self.lock:
-                        self.tello.send_keepalive()
-
-                if curr_time - last_status_time > status_interval:
-                    pose, bat, temp, height, flight_time = self.check_drone_status()
-                    last_status_time = curr_time
-                    print(f"当前姿态： {pose}\n 当前电量：{bat}\n 当前温度：{temp}\n 当前飞行高度：{height}\n 飞行时长：{flight_time}\n")
-
-            except Exception as e:
-                print(f"保活线程失败：{e}")
-
-            time.sleep(self.keepalive_interval)
+    def _status_loop(self):
+        """ 每30s打印一次飞机状态 """
+        while self.running:
+            status = self.check_drone_status()
+            if status:
+                pose, bat, temp, height, flight_time = status
+                print(f"姿态：{pose} 电量：{bat} 温度：{temp} 高度：{height} 飞行时长：{flight_time}")
+            time.sleep(30)
 
     def check_drone_status(self):
         """Check and print comprehensive drone status (obstacle_mode only)"""
         try:
             pose = {
-                'roll', self.tello.get_roll(),
-                'pitch', self.tello.get_pitch(),
-                'yaw', self.tello.get_yaw()
+                'roll': self.tello.get_roll(),
+                'pitch': self.tello.get_pitch(),
+                'yaw': self.tello.get_yaw()
             }
             bat = self.tello.get_battery()
             temp = self.tello.get_temperature()
@@ -115,34 +66,26 @@ class TelloPlatform():
         except Exception as e:
             print(f"[TELLO ERROR] Status check failed: {e}")
             return None
-            
+
+    @property
+    def is_flying(self):
+        return self.tello.is_flying
+    
 # --------------- 基础动作 --------------- #
     def takeoff(self):
-
         with self.lock:
             self.tello.takeoff()
 
     def land(self):
-
         with self.lock:
             self.tello.land()
 
-    def move_by_vel(self, command: VelCmd):
-        """ 开环定时速度控制
-        
-        以指定的速度，运动`duration_ms`
-        """
+    def send_rc(self, lr, fb, ud, yaw):
+        self.tello.send_rc_control(lr, fb, ud, yaw)
 
-        self.tello.send_rc_control(
-            left_right_velocity=command.lr_vel,
-            forward_backward_velocity=command.fb_vel,
-            up_down_velocity=command.ud_vel,
-            yaw_velocity=command.yaw_vel
-        )
-
-        time.sleep(command.duration_ms/1000)
-
-        self.tello.send_rc_control(0,0,0,0)
+    def emergency(self):
+        self.tello.emergency()
+        self.tello.is_flying = False
 
     def capture_frame(self):
         """ Capture the absolute latest frame from Tello camera """
@@ -218,35 +161,28 @@ class TelloPlatform():
 
 
     def show_stream(self, window_name='TelloCamera'):
-        """ 实时显示机载画面 
-        
-        直接调用该函数，可以启动机载画面；调用 stop 时自动杀死画面
-        """
-        # if not self._wait_for_camera_ready(max_attempts=15, delay=1.0):
-        #     raise RuntimeError("Camera not ready!")
-
+        """ 实时显示机载画面，按 q 退出 """
         try:
-            while self.running:
+            while True:
                 frame = self.capture_frame()
+                if frame is None:
+                    time.sleep(0.01)
+                    continue
+
                 cv2.imshow(window_name, cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
 
                 if cv2.waitKey(1) & 0xFF == ord('q'):
                     break
-
         finally:
             cv2.destroyWindow(window_name)
     
     def stop(self):
         """Stop the drone and cleanup"""
-        # Stop keepalive thread 
-        self.keepalive_active = False
+
         self.running = False
 
-        if self.execute_thread:
-            self.execute_thread.join(timeout=1.0)      # 等当前动作做完
-
-        if self.keepalive_thread:
-            self.keepalive_thread.join(timeout=1.0)
+        if self.status_thread:
+            self.status_thread.join(timeout=1.0)
 
         if self.tello.is_flying:
             try:
@@ -255,43 +191,7 @@ class TelloPlatform():
                 print(f"降落失败: {e}\n")
 
         self.tello.end()    # 内部会 streamoff        
-# --------------- 指令执行 --------------- #
-    def _commands_execute_loop(self):
-        """ 依次执行指令队列中的动作 """
-        last_command = None
-
-        while self.running:
-            try:
-                command = None
-                try:
-                    command = self.command_queue.get(timeout=0.1)
-                except queue.Empty:
-                    # 如果没有待执行动作了，就停止
-                    self.tello.send_rc_control(0,0,0,0)
-                    if last_command is not None:
-                        last_command = None
-                        print("没有需要执行的动作了，停止飞行！")
-                    continue
-
-                try:
-                    self.move_by_vel(command=command)
-                except Exception as e:
-                    raise ValueError(f"执行飞行动作： {e} 失败！\n")
-                
-                last_command = command
-
-            except Exception as e:
-                print(f"Tello execute error: {e}")
-
-                try:
-                    self.tello.send_rc_control(0,0,0,0)
-                except:
-                    pass                    
-
-    def to_cmd_queue(self, command):
-        """ 将动作压入 动作队列，等待执行 """
-        self.command_queue.put(command)
-
+    
 
 
 
