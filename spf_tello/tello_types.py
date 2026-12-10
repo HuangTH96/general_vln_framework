@@ -2,8 +2,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 import threading
 import queue
+from typing import NamedTuple
+import time
 
-class VelCmd:
+class VelCmd(NamedTuple):
     """ 速度指令
 
     用于开环定时速度控制 `move_by_vel`
@@ -66,6 +68,7 @@ class ManualCtrl:
 
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _events: queue.Queue = field(default_factory=queue.Queue, repr=False)
+    _last_update: float = field(default_factory=time.time, repr=False)
 
     def set_stick(self, stick: StickStatus):
         """ 传入遥控指令
@@ -74,7 +77,13 @@ class ManualCtrl:
         """
         with self._lock:
             self.stick = stick
+            self._last_update = time.time()
 
+    def _convert(v, sens):
+        v = max(-1.0, min(1.0, v))      # 保证 stick 的数值在 [-1,1]
+        sens = max(1, min(10, sens))    # 保证 sens 的数值在 [1, 10]
+        return int(v * sens * 10)
+    
     def get_rc(self) -> tuple:
         """ 将遥控指令转变成tello的速度指令
         
@@ -84,16 +93,15 @@ class ManualCtrl:
 
         with self._lock:
             s = self.stick
+            stale = time.time() - self._last_update > 0.3
 
-        def convert(v, sens):
-            v = max(-1.0, min(1.0, v))      # 保证 stick 的数值在 [-1,1]
-            sens = max(1, min(10, sens))    # 保证 sens 的数值在 [1, 10]
-            return int(v * sens * 10)
-
-        return (convert(s.roll, self.roll_sens),
-                convert(s.pitch, self.pitch_sens),
-                convert(s.throttle, self.throttle_sens),
-                convert(s.yaw, self.yaw_sens))
+        if stale:
+            return (0,0,0,0)
+        else:
+            return (self._convert(s.roll, self.roll_sens),
+                    self._convert(s.pitch, self.pitch_sens),
+                    self._convert(s.throttle, self.throttle_sens),
+                    self._convert(s.yaw, self.yaw_sens))
 
     def adjust_sensitivity(self, name: str, delta: int):
         """ 调整灵敏度
@@ -106,8 +114,7 @@ class ManualCtrl:
         setattr(self, name, max(1, min(10, getattr(self, name) + delta)))
 
     def send_event(self, event:StickEvent):
-        # TODO: 为什么又调用了依次StickEvent?
-        self._event.put(StickEvent(event))
+        self._events.put(StickEvent(event))
 
     def pop_events(self) -> set:
         events = set()
