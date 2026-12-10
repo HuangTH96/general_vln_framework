@@ -71,11 +71,12 @@ class ManualCtrl:
     # _last_update: float = field(default_factory=time.time, repr=False)
 
     # 断连保护
-    _last_heartbeat: float = field(default_factory=time.time, repr=False)
-    hearbeat_timeout: float = 0.5       # 超过0.5s接受不到 heartbeat，就判断为断连
-    _was_connected: bool = False        # 虚拟摇杆在检测连接(check_connection)时的连接状态
+    _last_heartbeat: float = field(default=0.0, repr=False)
+    heartbeat_timeout: float = 0.5       # 超过0.5s接受不到 heartbeat，就判断为断连
+    _was_connected: bool = field(default=False, repr=False)        # 虚拟摇杆在检测连接(check_connection)时的连接状态
 
     # ------------------------------ 断连保护 ----------------------------- #
+    # ** 由外部输入源调用 **
     def heartbeat(self):
         with self._lock:
             self._last_heartbeat = time.time()
@@ -89,7 +90,11 @@ class ManualCtrl:
             is_connected =  time.time() - self._last_heartbeat <= self.heartbeat_timeout
             
             if is_connected != self._was_connected:     # 如果连接状态发生变化，则发出警告，并将变化后的状态保存
-                print("[ManualCtrl] 虚拟摇杆已连接") if is_connected else print("[ManualCtrl WARNING] 虚拟摇杆已经断开连接！\n")
+                if is_connected:
+                    self.stick = StickStatus()          # 防止重连成功后按照之前的摇杆值继续运动    
+                    print("[ManualCtrl] 虚拟摇杆已连接")  
+                else:
+                    print("[ManualCtrl WARNING] 虚拟摇杆已经断开连接！\n")
                 self._was_connected = is_connected
             
             return is_connected
@@ -102,7 +107,7 @@ class ManualCtrl:
         with self._lock:
             gap = time.time() - self._last_heartbeat
 
-        return max(0.0, gap - self.hearbeat_timeout)
+        return max(0.0, gap - self.heartbeat_timeout)
 
     # ---------------------------- 读取摇杆信号、转变FSM需要的信号 ------------------------ #
     def set_stick(self, stick: StickStatus):
@@ -126,7 +131,7 @@ class ManualCtrl:
             返回 (lr, fb, ud, yaw)，范围 [-100, 100] 
         """
 
-        is_connected = self.is_connected()
+        is_connected = self.check_connection()
         
         with self._lock:
             s = self.stick
