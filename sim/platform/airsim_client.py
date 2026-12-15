@@ -1,11 +1,12 @@
-from dataclasses import dataclass
+import time
 
 import airsim
 import numpy as np
 
-from sim_types import VelCmd
+from sim.sim_types import VelCmd, Observation
+from sim.platform.base_platform import BasePlatform
 
-class AirSimClient:
+class AirSimClient(BasePlatform):
     """ airsim client
     
     只提供 
@@ -21,7 +22,6 @@ class AirSimClient:
         self.camera_name = config['camera_name']
         self.takeoff_altitude = config['takeoff_altitude']
         self.client = None
-        self.frame = config.get('frame', 'body_ned')
 
     # ---------- 内部工具 ----------
     def _require_connected(self):
@@ -61,10 +61,13 @@ class AirSimClient:
         img_bgr = buf.reshape(r.height, r.width, 3)
         return img_bgr[:,:,::-1].copy()
 
+    def get_observation(self) -> Observation:
+        return Observation(rgb=self.get_rgb(), timestamp=time.time())
+    
     # ---------- 事件级控制 ----------
     def takeoff(self):
         self._require_connected()
-        self.client.takeoffAsync().join()
+        self.client.takeoffAsync(vehicle_name=self.vehicle_name).join()
 
         # AirSim 的 NED 里"向上 h 米"对应 z = -h
         self.client.moveToZAsync(
@@ -85,9 +88,9 @@ class AirSimClient:
         self._require_connected()
 
         if self.frame == 'world_ned':
-            self._move_by_global_vel(command)
+            self._move_by_vel_world(command)
         elif self.frame == 'body_ned':
-            self._move_by_body_vel(command)
+            self._move_by_vel_body(command)
         else:
             raise TypeError(f"Only support world NED and body NED frames, but get {self.frame}\n")
 
@@ -96,9 +99,9 @@ class AirSimClient:
         vx_frd, vy_frd, vz_frd, yaw_rate_frd = self._flu2frd(command)
 
         print(f"[MOVEMENT] Executing move (body): vx={vx_frd:.2f} m/s, vy={vy_frd:.2f} m/s, "
-              f"vz={vz_frd:.2f} m/s (DOWN+/UP-), yaw_rate={yaw_rate_frd:.1f}°/s, duration={command.duration:.2f}s")
+              f"vz={vz_frd:.2f} m/s (DOWN+/UP-), yaw_rate={yaw_rate_frd:.1f}°/s, duration={command.duration_s:.2f}s")
 
-        yaw_mode = airsim.YawMode(is_rate=True, yaw_or_rate=self.yaw_rate)
+        yaw_mode = airsim.YawMode(is_rate=True, yaw_or_rate=yaw_rate_frd)
         self.client.moveByVelocityBodyFrameAsync(
             vx_frd,
             vy_frd,
