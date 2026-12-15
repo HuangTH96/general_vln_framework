@@ -60,7 +60,7 @@ class AirSimClient:
         return img_bgr[:,:,::-1].copy()
 
     def takeoff(self):
-        self.client.takeoffAsync().join
+        self.client.takeoffAsync().join()
 
         # AirSim 的 NED 里"向上 h 米"对应 z = -h
         self.client.moveToZAsync(
@@ -75,11 +75,11 @@ class AirSimClient:
 
     def move_by_vel(self, command: VelCmd):
         if self.frame == 'world_ned':
-            self.move_by_global_vel(command)
+            self._move_by_global_vel(command)
         elif self.frame == 'body_ned':
-            self.move_by_body_vel(command)
+            self._move_by_body_vel(command)
         else:
-            raise TypeError(f"Only support world NED and body NED frames, but get {command.frame}\n")
+            raise TypeError(f"Only support world NED and body NED frames, but get {self.frame}\n")
 
     def _move_by_vel_body(self, command: VelCmd):
         vx,vy,vz,duration= command.vx, command.vy, command.vz, command.duration_s
