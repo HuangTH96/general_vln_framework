@@ -3,17 +3,7 @@ from dataclasses import dataclass
 import airsim
 import numpy as np
 
-@dataclass
-class VelCmd:
-    """ 速度指令
-    
-    采用 body FLU 坐标系： 前/左/上为正，左转为正，单位 deg/s
-    """
-    vx: float               
-    vy: float
-    vz: float
-    duration_s: float
-    yaw_rate: float = 0.0   
+from sim_types import VelCmd
 
 class AirSimClient:
     """ airsim client
