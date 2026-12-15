@@ -6,12 +6,6 @@ import numpy as np
 
 @dataclass
 class VelCmd:
-    """
-    
-    Attribute:
-        frame 要么是 world_ned， 要么是 body_ned
-    """
-    frame: str
     vx: float
     vy: float
     vz: float
@@ -38,6 +32,8 @@ class AirSimClient:
             self.yaw_rate = config.get('yaw_rate', 1.0)
         else:
             self.yaw_rate = 0.0
+
+        self.frame = config.get('frame', 'body_ned')
 
     def connect(self) -> None:
         """连接仿真器，取得 API 控制权并解锁电机。"""
@@ -77,15 +73,15 @@ class AirSimClient:
     def hover(self):
         self.client.hoverAsync(vehicle_name=self.vehicle_name).join()
 
-    def _move_by_vel(self, command: VelCmd):
-        if command.frame == 'world_ned':
+    def move_by_vel(self, command: VelCmd):
+        if self.frame == 'world_ned':
             self.move_by_global_vel(command)
-        elif command.frame == 'body_ned':
+        elif self.frame == 'body_ned':
             self.move_by_body_vel(command)
         else:
             raise TypeError(f"Only support world NED and body NED frames, but get {command.frame}\n")
 
-    def move_by_vel_body(self, command: VelCmd):
+    def _move_by_vel_body(self, command: VelCmd):
         vx,vy,vz,duration= command.vx, command.vy, command.vz, command.duration_s
 
         print(f"[MOVEMENT] Executing move (body): vx={vx:.2f} m/s, vy={vy:.2f} m/s, vz={vz:.2f} m/s (DOWN+/UP-), yaw_rate={self.yaw_rate:.1f}°/s, duration={duration:.2f}s")
@@ -102,7 +98,7 @@ class AirSimClient:
             yaw_mode
         ).join()
 
-    def move_by_vel_world(self):
+    def _move_by_vel_world(self):
         pass
 
     def stop(self):
