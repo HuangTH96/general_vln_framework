@@ -104,3 +104,10 @@ class AirSimClient:
 
     def move_by_vel_world(self):
         pass
+
+    def stop(self):
+        self.client.hoverAsync().join()
+        self.client.landAsync().join()
+        self.client.armDisarm(False)
+        self.client.enableApiControl(False)
+        print('[AirSimClient INFO] AirSim Client is stopped as required!\n')
