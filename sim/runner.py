@@ -2,8 +2,30 @@ import json, time
 from pathlib import Path
 from PIL import Image
 
-def run_episode(platform, policy, instruction, out_dir, max_steps=50):
-    out = Path(out_dir); (out / "frames").mkdir(parents=True, exist_ok=True)
+def run_episode(platform, policy, instruction, out_dir, max_steps=10):
+    """ 运行一个 episode：起飞 → 循环(观测 → 决策 → 执行) → 降落。
+
+    工作原理（stop-and-go 模式，每一步严格串行）：
+        1. platform.get_observation()   从仿真器取一帧图像
+        2. policy.act(obs)              算法根据图像和指令输出动作
+        3. platform.move_by_vel(cmd)    执行动作 cmd.duration_s 秒（阻塞）
+        4. 回到第 1 步，直到策略输出 done 或达到 max_steps   
+
+    输出目录结构：
+        out_dir/frames/0000.jpg ...   每一步决策时看到的图像
+        out_dir/log.jsonl             每步一行 JSON：指令、动作、推理耗时、模型附加信息
+
+    返回值 status：
+        "policy_done"  策略自己判断任务完成
+        "max_steps"    到达步数上限仍未结束
+        "interrupted"  用户按了 Ctrl+C
+    """
+    
+    # 创建输出目录；parents=True 会连同上级目录一起创建，exist_ok=True 表示已存在也不报错
+    out = Path(out_dir); 
+    (out / "frames").mkdir(parents=True, exist_ok=True)
+
+    # jsonl 格式：每步写一行 JSON，便于事后逐行读取和分析
     log = open(out / "log.jsonl", "w", encoding="utf-8")
 
     policy.reset(instruction)

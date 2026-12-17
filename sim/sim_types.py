@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 import numpy as np
+from typing import Optional
 
 @dataclass
 class VelCmd:
@@ -10,7 +11,7 @@ class VelCmd:
     vy: float
     vz: float
     yaw_rate: float = 0.0
-    duration_s: float = 0.5
+    duration_s: float = 1.0
 
 @dataclass
 class Observation:
@@ -20,6 +21,6 @@ class Observation:
 
 @dataclass
 class PolicyOutput:
-    cmd: VelCmd | None       # None 表示本步不动
+    cmd: Optional[VelCmd]       # None 表示本步不动
     done: bool = False       # 策略认为任务完成（STOP）
     info: dict = field(default_factory=dict)   # 模型原始输出、推理耗时等，只用于日志

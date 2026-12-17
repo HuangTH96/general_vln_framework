@@ -2,26 +2,34 @@
   "SettingsVersion": 1.2,
   "SimMode": "Multirotor",
   "ClockType": "SteppableClock",
-  "CameraDefaults": {
-    "CaptureSettings": [
-      { "ImageType": 0, "Width": 640, "Height": 480, "FOV_Degrees": 90 }
-    ]
-  },
+  "ViewMode": "FlyWithMe",
   "Vehicles": {
-    "Drone1": {
+    "BaseDrone": {
       "VehicleType": "PX4Multirotor",
       "UseSerial": false,
       "LockStep": true,
       "UseTcp": true,
       "TcpPort": 4560,
-      "ControlIp": "127.0.0.1",
       "ControlPortLocal": 14540,
       "ControlPortRemote": 14580,
       "LocalHostIp": "127.0.0.1",
       "Parameters": {
         "NAV_RCL_ACT": 0,
         "NAV_DLL_ACT": 0,
-        "COM_OBL_ACT": 1
+        "COM_OBL_ACT": 1,
+        "LPE_LAT": 47.641468,
+        "LPE_LON": -122.140165
+      },
+      "Cameras": {
+        "front_camera":{
+          "CaptureSettings": [
+            {"ImageType": 0, "Width": 640, "Height": 480, "FOV_Degrees": 69},
+            {"ImageType": 1, "Width": 640, "Height": 480, "FOV_Degrees": 69},
+            {"ImageType": 5, "Width": 640, "Height": 480, "FOV_Degrees": 69}
+          ],
+          "X": 0.3, "Y": 0.0, "Z": -0.1,
+          "Pitch": 0, "Roll": 0, "Yaw": 0
+        }
       }
     }
   }

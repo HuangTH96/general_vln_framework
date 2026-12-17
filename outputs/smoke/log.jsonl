@@ -1,0 +1,5 @@
+{"step": 0, "t": 1797486945.1754072, "infer_s": 9.775161743164062e-06, "cmd": {"vx": 1.0, "vy": 0.0, "vz": 0.0, "yaw_rate": 0.0, "duration_s": 1.0}, "done": false, "info": {}}
+{"step": 1, "t": 1797486946.2151062, "infer_s": 9.5367431640625e-06, "cmd": {"vx": 1.0, "vy": 0.0, "vz": 0.0, "yaw_rate": 0.0, "duration_s": 1.0}, "done": false, "info": {}}
+{"step": 2, "t": 1797486947.2489738, "infer_s": 7.152557373046875e-06, "cmd": {"vx": 1.0, "vy": 0.0, "vz": 0.0, "yaw_rate": 0.0, "duration_s": 1.0}, "done": false, "info": {}}
+{"step": 3, "t": 1797486948.2826724, "infer_s": 7.152557373046875e-06, "cmd": {"vx": 1.0, "vy": 0.0, "vz": 0.0, "yaw_rate": 0.0, "duration_s": 1.0}, "done": false, "info": {}}
+{"step": 4, "t": 1797486949.3155463, "infer_s": 6.9141387939453125e-06, "cmd": {"vx": 1.0, "vy": 0.0, "vz": 0.0, "yaw_rate": 0.0, "duration_s": 1.0}, "done": false, "info": {}}

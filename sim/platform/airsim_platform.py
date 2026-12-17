@@ -6,7 +6,7 @@ import numpy as np
 from sim.sim_types import VelCmd, Observation
 from sim.platform.base_platform import BasePlatform
 
-class AirSimClient(BasePlatform):
+class AirSimPlatform(BasePlatform):
     """ airsim client
     
     提供以下功能 
@@ -87,21 +87,17 @@ class AirSimClient(BasePlatform):
     # ---------- 速度控制 ----------
     def move_by_vel(self, command: VelCmd):
         """ 按机体系 FLU 速度飞行 cmd.duration_s 秒（阻塞）。"""
+        if command.duration_s < 1:
+            raise ValueError(f"duration_s must be > 0, got {command.duration_s}\n")
         self._require_connected()
-
-        if self.frame == 'world_ned':
-            self._move_by_vel_world(command)
-        elif self.frame == 'body_ned':
-            self._move_by_vel_body(command)
-        else:
-            raise TypeError(f"Only support world NED and body NED frames, but get {self.frame}\n")
-
+        self._move_by_vel_body(command)
+        
     def _move_by_vel_body(self, command: VelCmd):
         
         vx_frd, vy_frd, vz_frd, yaw_rate_frd = self._flu2frd(command)
 
-        print(f"[MOVEMENT] Executing move (body): vx={vx_frd:.2f} m/s, vy={vy_frd:.2f} m/s, "
-              f"vz={vz_frd:.2f} m/s (DOWN+/UP-), yaw_rate={yaw_rate_frd:.1f}°/s, duration={command.duration_s:.2f}s")
+        print(f"[MOVEMENT] Executing move (body): vx_fwd={vx_frd:.2f} m/s, vy_right={vy_frd:.2f} m/s, "
+              f"vz_down={vz_frd:.2f} m/s (DOWN+/UP-), yaw_rate_anticlw={yaw_rate_frd:.1f}°/s, duration={command.duration_s:.2f}s")
 
         yaw_mode = airsim.YawMode(is_rate=True, yaw_or_rate=yaw_rate_frd)
         self.client.moveByVelocityBodyFrameAsync(
