@@ -1,3 +1,5 @@
 .env
 .vscode/
 vln_dev.egg-info/
+__pycache__/
+outputs/
