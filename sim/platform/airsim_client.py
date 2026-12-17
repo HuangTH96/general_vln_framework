@@ -115,6 +115,14 @@ class AirSimClient(BasePlatform):
     def _move_by_vel_world(self):
         pass
 
+    # ---------- utils -----------
+    def set_init_pos(self):
+        """ 更换飞机出生点 
+        
+        调用 self.client.simSetVehiclePose() 函数实现
+        """
+        pass
+    
     # ---------- 收尾 ----------
     def stop(self):
         if self.client is None:
