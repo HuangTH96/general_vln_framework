@@ -9,11 +9,13 @@ from sim.platform.base_platform import BasePlatform
 class AirSimClient(BasePlatform):
     """ airsim client
     
-    只提供 
+    提供以下功能 
     1. 连接
-    2. 获取观测
+    2. 获取观测 -> RGB图像
     3. 起飞、降落、悬停
     4. 速度控制
+    5. 更换出生点
+    6. 结束
     """
     def __init__(self, config):
         self.ip = config['airsim_ip']
@@ -122,7 +124,7 @@ class AirSimClient(BasePlatform):
         调用 self.client.simSetVehiclePose() 函数实现
         """
         pass
-    
+
     # ---------- 收尾 ----------
     def stop(self):
         if self.client is None:
