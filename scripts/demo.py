@@ -1,6 +1,6 @@
 from sim.platform.airsim_platform import AirSimPlatform
-from sim.algo.StraightForward import StraightForward
-from sim.runner import run_episode
+from sim.algo.straightforward.straight_forward import StraightForward
+from sim.algo.straightforward.runner import run_episode
 
 cfg = dict(airsim_ip="127.0.0.1", airsim_port=41451,
            vehicle_name="BaseDrone", camera_name="front_camera",

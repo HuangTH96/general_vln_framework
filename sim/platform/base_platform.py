@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from sim.platform.sim_types import Observation, VelCmd
+from sim.platform.sim_types import VelCmd
 
 class BasePlatform(ABC):
     @abstractmethod

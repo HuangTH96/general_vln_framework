@@ -9,10 +9,11 @@ class SFAction:
     vz: float = 0.0
     yaw_rate: float = 0.0
     duration_s: float = 1.0
+    done: bool = False
 
 class SFAdapter(BaseActionAdapter):
     def __init__(self): 
-        super.__init__()
+        super().__init__()
 
     def to_vel_cmd(self, action: SFAction):
         return VelCmd(
