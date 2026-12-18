@@ -1,6 +1,6 @@
-""" 策略的动作空间
+""" 将策略输出的高维动作转换成平台指令 VelCmd
 
-泛型编程：每个算法都需要构建自己的动作数据类型，并在动作空间中，将高维动作转变成 VelCmd 指令
+泛型编程：每个算法都需要定义自己的数据结构，用于表示策略输出的高维动作
 """
 from abc import ABC, abstractmethod
 # from queue import Queue
