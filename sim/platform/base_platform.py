@@ -1,11 +1,9 @@
 from abc import ABC, abstractmethod
-from sim.sim_types import Observation, VelCmd
+from sim.platform.sim_types import Observation, VelCmd
 
 class BasePlatform(ABC):
     @abstractmethod
     def connect(self) -> None: ...
-    @abstractmethod
-    def get_observation(self) -> Observation: ...
     @abstractmethod
     def takeoff(self) -> None: ...
     @abstractmethod

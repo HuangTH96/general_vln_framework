@@ -1,9 +1,7 @@
-import time
-
 import airsim
 import numpy as np
 
-from sim.sim_types import VelCmd, Observation
+from sim.platform.sim_types import VelCmd
 from sim.platform.base_platform import BasePlatform
 
 class AirSimPlatform(BasePlatform):
@@ -44,6 +42,7 @@ class AirSimPlatform(BasePlatform):
         self.client.armDisarm(True, vehicle_name=self.vehicle_name)
 
     # ---------- 观测 ----------
+    # 按照算法需要，需要自主扩展方法
     def get_rgb(self):
         """返回 (H, W, 3) 的 RGB uint8 图像。"""
         self._require_connected()
@@ -62,9 +61,6 @@ class AirSimPlatform(BasePlatform):
         buf = np.frombuffer(r.image_data_uint8, dtype=np.uint8)
         img_bgr = buf.reshape(r.height, r.width, 3)
         return img_bgr[:,:,::-1].copy()
-
-    def get_observation(self) -> Observation:
-        return Observation(rgb=self.get_rgb(), timestamp=time.time())
     
     # ---------- 事件级控制 ----------
     def takeoff(self):
