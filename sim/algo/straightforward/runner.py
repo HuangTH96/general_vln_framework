@@ -2,7 +2,22 @@ import json, time
 from pathlib import Path
 from PIL import Image
 
-def run_episode(platform, policy, instruction, out_dir, max_steps=10):
+from sim.platform.airsim_platform import AirSimPlatform
+from sim.algo.straightforward.sf_observation import SFObservation
+from sim.algo.straightforward.sf_action_adapter import SFAction, SFAdapter
+
+def get_obs(platform:AirSimPlatform):
+    return SFObservation(
+        rgb = platform.get_rgb(),
+        timestamp = time.time()
+    ) 
+def run_episode(
+    platform: AirSimPlatform, 
+    policy, 
+    instruction, 
+    out_dir, 
+    max_steps=10
+):
     """ 运行一个 episode：起飞 → 循环(观测 → 决策 → 执行) → 降落。
 
     工作原理（stop-and-go 模式，每一步严格串行）：
@@ -30,30 +45,34 @@ def run_episode(platform, policy, instruction, out_dir, max_steps=10):
 
     policy.reset(instruction)
     status = "max_steps"
+    action_adapter = SFAdapter()
+    action_adapter.reset()
     try:
         platform.takeoff()
         for step in range(max_steps):
-            obs = platform.get_observation()
+            obs = get_obs(platform=platform)
             Image.fromarray(obs.rgb).save(out / "frames" / f"{step:04d}.jpg")
 
             t0 = time.time()
-            res = policy.act(obs)
+            res: SFAction = policy.act(obs)
+            vel_cmd = action_adapter.to_vel_cmd(res)
             infer_s = time.time() - t0
 
             log.write(json.dumps({
                 "step": step, "t": obs.timestamp, "infer_s": infer_s,
-                "cmd": res.cmd.__dict__ if res.cmd else None,
-                "done": res.done, "info": res.info,
+                "cmd": vel_cmd.__dict__ if vel_cmd else None,
+                "done": res.done
             }, ensure_ascii=False, default=str) + "\n")
             log.flush()
 
             if res.done:
                 status = "policy_done"
+                print(f"执行完{max_steps}\n")
                 break
-            if res.cmd is None:
+            if res is None:
                 platform.hover()
             else:
-                platform.move_by_vel(res.cmd)
+                platform.move_by_vel(vel_cmd)
     except KeyboardInterrupt:
         status = "interrupted"
     except Exception as e:
