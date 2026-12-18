@@ -19,7 +19,7 @@ import unittest
 import airsim
 
 from sim.platform.airsim_platform import AirSimPlatform
-from sim.sim_types import VelCmd
+from sim.platform.sim_types import VelCmd
 
 CFG = dict(
     airsim_ip="127.0.0.1",
