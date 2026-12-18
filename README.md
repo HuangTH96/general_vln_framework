@@ -57,6 +57,8 @@ vln-dev/
 
 ### 速度指令（`VelCmd`）
 
+目前，`AirSimPlatform` 只支持 **机体系速度控制**，因此，无论算法实际输出是什么，都应该是 `PolicyOutput` 的一个实例，并且在其中实现方法，用于转换成速度指令 `VelCmd`。
+
 算法层统一使用**机体系 FLU**：
 
 | 字段 | 含义 | 正方向 |
@@ -69,13 +71,18 @@ vln-dev/
 
 AirSim 使用的是 FRD（前/右/下，偏航顺时针为正），转换在 `AirSimPlatform._flu2frd` 里完成，算法层不会接触到 AirSim 的坐标约定。
 
+### 观测（`Observation`）
+
+不同算法的观测不同，都需要继承 `Observation` 类。目前，该类仅包含 RGB图像和时间戳。
+
+
 ### 配置名称要对得上
 
 代码里的 `vehicle_name` 和 `camera_name` 必须和 settings 文件里一致。两份 settings 使用同一套名字，所以切换飞控时 Python 侧不用改：
 
 | 配置项 | 值 |
 |---|---|
-| 车辆名 | `BaseDrone` |
+| 飞机名 | `BaseDrone` |
 | 相机名 | `front_camera`（RGB / 深度 / 分割三种图像，640×480，FOV 69°） |
 
 ## 环境准备
@@ -129,6 +136,7 @@ SETTINGS=$(realpath configs/airsim/settings_px4.json) ./scripts/launch_sim.sh
 
 # 终端 3：等 PX4 终端出现 EKF 就绪后再运行脚本或测试
 ```
+**注意**：PX4-SITL和实际部署的时候一样，会存在漂移的情况，需要一段时间收敛，因此，在仿真中，优先采用SimpleFlight，保证low-level的运动精度
 
 ### 3. 运行示例
 
@@ -197,10 +205,3 @@ python tests/flight_check.py -v                               # 不指定 = 全�
 - `Observation` 目前只有 RGB 图像和时间戳，没有深度和位姿。
 - PX4-SITL 下的前进测试中，观察到前进约 3.4 m 时有约 0.4 m 的向右侧滑，航向基本不变，原因尚未确认。
 
-## TODO
-
-- [ ] 实现 `set_init_pos`，用 `simSetVehiclePose` 为每个 episode 设置起点
-- [ ] `Observation` 增加深度和位姿
-- [ ] 接入真实的 VLN 模型
-- [ ] 评测指标（成功率 SR、SPL、导航误差等）和碰撞检测
-- [ ] 世界系速度控制
