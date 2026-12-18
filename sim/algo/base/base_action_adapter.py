@@ -35,5 +35,5 @@ class BaseActionAdapter(ABC, Generic[ActionT]):
         return self._cmd_queue.popleft()
 
     @abstractmethod
-    def to_vel_cmd(self): 
+    def to_vel_cmd(self, action: ActionT): 
         """ 将Policy的输出依次转变成 VelCmd """
