@@ -2,29 +2,19 @@
 
 一个把 **仿真平台（AirSim）** 和 **VLN 算法** 解耦的框架，用来快速验证视觉语言导航模型的效果。
 
-算法只需要实现一个 `act(obs) -> PolicyOutput` 接口，不需要知道底层是 AirSim、PX4 还是别的平台；换飞控、换环境时，算法代码不用改。
-
 ## 整体结构
 
-```
-          ┌────────────── run_episode（sim/runner.py）──────────────┐
-          │  取观测  →  policy.act(obs)  →  move_by_vel(cmd)  → 循环  │
-          └──────────┬──────────────────────────┬───────────────────┘
-                     │                          │
-              BasePlatform                  BasePolicy
-          （AirSimPlatform）        （StraightForward / 你的 VLN 算法）
-                     │
-              AirSim Python API
-                     │
-          UE4 环境（TravelUAV 的 Japanese_Street）
-          + SimpleFlight 或 PX4-SITL
-```
+重新设计Policy部分的模块划分。整体分成：
+
+1. `EpisodeRunner`: 工作流
+2. `Policy`       : 策略网络，是算法的主要组成部分，接受观测，输出高维动作
+3. `Controller`   : 调用Platform支持的控制方式，将高位动作转换成执行指令，在AirSim 中控制运动
 
 每个 episode 是严格串行的 stop-and-go 流程：
 
-1. `platform.get_observation()`：从仿真器取一帧 RGB 图像
-2. `policy.act(obs)`：算法根据图像和指令输出动作
-3. `platform.move_by_vel(cmd)`：执行动作 `cmd.duration_s` 秒（阻塞）
+1. `EpisodeRunner.get_observation()`：                  从仿真器取一帧 RGB 图像
+2. `policy.get_action(obs:ObsT) -> ActionT`：           算法根据观测和指令输出动作
+3. `controller.to_cmd(action:ActionT) -> CmdT`：        调用平台支持的控制律，实现高维动作
 4. 回到第 1 步，直到策略返回 `done=True` 或达到 `max_steps`
 
 episode 结束后（无论正常结束还是异常）都会自动悬停、降落并释放控制权。
@@ -53,13 +43,13 @@ vln-dev/
     └── flight_check.py           # 联机飞行检查（需要先启动仿真器）
 ```
 
-## 约定
+## AirSimPlatform 指令类型和控制方式
 
 ### 速度指令（`VelCmd`）
 
-目前，`AirSimPlatform` 只支持 **机体系速度控制**，因此，无论算法实际输出是什么，都应该是 `PolicyOutput` 的一个实例，并且在其中实现方法，用于转换成速度指令 `VelCmd`。
+对应的控制方式为：**`move_by_vel()`**
 
-算法层统一使用**机体系 FLU**：
+算法层采用**机体系 FLU**：
 
 | 字段 | 含义 | 正方向 |
 |---|---|---|
@@ -71,19 +61,10 @@ vln-dev/
 
 AirSim 使用的是 FRD（前/右/下，偏航顺时针为正），转换在 `AirSimPlatform._flu2frd` 里完成，算法层不会接触到 AirSim 的坐标约定。
 
-### 观测（`Observation`）
+### 位置指令（`PostionCmd`）
 
-不同算法的观测不同，都需要继承 `Observation` 类。目前，该类仅包含 RGB图像和时间戳。
+对应的控制方式为： **`go_to()`**
 
-
-### 配置名称要对得上
-
-代码里的 `vehicle_name` 和 `camera_name` 必须和 settings 文件里一致。两份 settings 使用同一套名字，所以切换飞控时 Python 侧不用改：
-
-| 配置项 | 值 |
-|---|---|
-| 飞机名 | `BaseDrone` |
-| 相机名 | `front_camera`（RGB / 深度 / 分割三种图像，640×480，FOV 69°） |
 
 ## 环境准备
 
