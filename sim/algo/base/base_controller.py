@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import TypeVar, Generic
+from typing import TypeVar, Generic, List
 
 from sim.platform.base_platform import BasePlatform
 
@@ -10,6 +10,6 @@ class BaseController(ABC, Generic[ActionT, CmdT]):
         self.platform = platform
         
     @abstractmethod
-    def to_cmd(self, action: ActionT) -> CmdT:
+    def to_cmds(self, action: ActionT) -> List[CmdT]:
         """ 将高位动作转换成执行指令 """
 
