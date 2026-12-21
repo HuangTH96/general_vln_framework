@@ -1,22 +1,22 @@
 {
-  'command_loop_delay': 0
+  'command_loop_delay': 0,
 
   # AirSimPlatform
-  'camera_name': '0'
-  'airsim_ip': '127.0.0.1'
-  'port': 41451
-  'vehicle_name': 'BaseDrone'
-  'takeoff_altitude': 3
+  'camera_name': '0',
+  'airsim_ip': '127.0.0.1',
+  'airsim_port': 41451,
+  'vehicle_name': 'BaseDrone',
+  'takeoff_altitude': 3,
 
   # SPFPolicy
-  'image_width': 480
-  'image_height': 960
-  'adaptive_mode': False
-  'fov_horizontal': 69
+  'image_width': 480,
+  'image_height': 960,
+  'adaptive_mode': False,
+  'fov_horizontal': 69,
 
   # SPFController
-  'base_velocity': 1.0
-  'base_yaw_rate': 10.0
-  'target_angle_thr': 10    # 忽略小于10度的转向
-  'min_command_duration': 2 # 最小命令执行时间
+  'base_velocity': 1.0,
+  'base_yaw_rate': 10.0,
+  'target_angle_thr': 10  ,  # 忽略小于10度的转向
+  'min_command_duration': 2, # 最小命令执行时间
 }
