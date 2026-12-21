@@ -66,10 +66,9 @@ class QwenModel:
             max_tokens=8192
         )
 
-        return response.choices[0].message.content or ""
+        return self._clean_response_text(response.choices[0].message.content) or ""
 
-    @staticmethod
-    def clean_response_text(response_text: str) -> str:
+    def _clean_response_text(response_text: str) -> str:
         """Clean response text from markdown formatting"""
         if "```json" in response_text:
             json_start = response_text.find("```json") + 7
