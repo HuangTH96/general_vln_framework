@@ -1,4 +1,9 @@
 
+# SPFPolicy
+'image_width': 480
+'image_height': 960
+'adaptive_mode': False
+'fov_horizontal': 69
 
 # SPFController
 'base_velocity': 1.0

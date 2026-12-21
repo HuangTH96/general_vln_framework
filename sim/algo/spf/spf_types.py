@@ -10,9 +10,9 @@ class SPFObservation:
 
 @dataclass
 class SPFAction:
-    dx: float                                   # 向右为正方向
-    dy: float                                   # 向前为正方向
-    dz: float                                   # 向上为正方向
+    dx: float                                   # 目标点的相对位移，向右为正方向
+    dy: float                                   # 目标点的相对位移，向前为正方向
+    dz: float                                   # 目标点的相对位移，向上为正方向
     action_type: str
     screen_x: float = 0.0                       # 2D projected coordinates for visualization
     screen_y: float = 0.0
