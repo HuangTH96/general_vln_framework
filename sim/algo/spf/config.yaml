@@ -1,0 +1,7 @@
+
+
+# SPFController
+'base_velocity': 1.0
+'base_yaw_rate': 10.0
+'target_angle_thr': 10    # 忽略小于10度的转向
+'min_command_duration': 2.0 # 最小命令执行时间
