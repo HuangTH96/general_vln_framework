@@ -1,6 +1,7 @@
 """ 调用 QWEN3.8-FLASH """
 import os
 import base64
+import time
 
 from openai import OpenAI
 import cv2
@@ -8,11 +9,11 @@ import cv2
 class QwenModel:
     def __init__(self):
         self.client = OpenAI(
-            api_key = os.getenv("DASHSCOPE_API_KEY"),
+            api_key = os.getenv('DASHSCOPE_API_KEY'),
             base_url="https://llm-nqs6z9ad6mvexfcr.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
         )
 
-    def build_prompt(instruction: str):
+    def build_prompt(self, instruction: str):
         prompt = f"""You are a drone navigation expert analyzing a drone camera view.
 
         Task: {instruction}
@@ -40,8 +41,9 @@ class QwenModel:
     
     def get_response(self, prompt: str, rgb_image) -> str:
 
-        # 编辑图像
-        _, buffer = cv2.imencode('.jpg', rgb_image)
+        # 编辑图像.
+        bgr_image = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2BGR)
+        _, buffer = cv2.imencode('.jpg', bgr_image)
         encoded_image = base64.b64encode(buffer).decode('utf-8')
 
         message = [
@@ -59,16 +61,19 @@ class QwenModel:
             }
         ]
 
-        response = self.client.completions.create(
+        print(f"Calling Qwen...\n")
+        start = time.time()
+        response = self.client.chat.completions.create(
             model="qwen3.8-flash",
-            message=message,
+            messages=message,
             temperature=0.4,
             max_tokens=8192
         )
 
+        print(f"Cost {time.time() - start} seconds!\n")
         return self._clean_response_text(response.choices[0].message.content) or ""
 
-    def _clean_response_text(response_text: str) -> str:
+    def _clean_response_text(self, response_text: str) -> str:
         """Clean response text from markdown formatting"""
         if "```json" in response_text:
             json_start = response_text.find("```json") + 7
