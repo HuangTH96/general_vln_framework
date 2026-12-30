@@ -66,6 +66,14 @@ AirSim 使用的是 FRD（前/右/下，偏航顺时针为正），转换在 `Ai
 对应的控制方式为： **`go_to()`**
 
 
+## TelloPlatform 指令类型和控制方式
+
+[`TelloPlatform`](sim/platform/tello_platform.py) 通过 DJITelloPy 控制普通 Tello 真机。`connect()` 建立连接并开启图传，`get_rgb()` 获取前视 RGB 图像，调用 `takeoff()` 才会起飞。
+
+与 AirSim 共用机体系 FLU 速度指令 `VelCmd`。`move_by_vel(cmd)` 将速度转换为四通道 RC 指令，以约 20 Hz 发送，动作结束后归零。`duration_s` 需显式指定为正数，可以小于 1 秒。
+
+依赖安装和测试步骤见 [Tello 真机检查](tests/README.md#tello-真机检查)。
+
 ## 环境准备
 
 开发环境：Python 3.8，conda 环境名 `general_vln_dev`。
